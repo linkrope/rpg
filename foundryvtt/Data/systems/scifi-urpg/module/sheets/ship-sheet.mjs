@@ -1,7 +1,6 @@
 import { actorNameElement, postRollCard } from "../chat.mjs";
 import { distanceToTarget } from "../rules/distance.mjs";
 import {
-  applyShipAcceleration,
   generateReactorEnergy,
   rechargeShields,
   resolveShipAttack,
@@ -17,6 +16,8 @@ import { calculateShipSpecification, SHIP_PROFILES, standardShipDesign } from ".
 import { starterShipWeaponSource } from "../constants.mjs";
 import { n5Formula, rollN5 } from "../rules/dice.mjs";
 import { bepToKBep, kBepToBep, kwsToMws, mwsToKws } from "../rules/ship-units.mjs";
+import { startShipGhostPrototype } from "../../prototypes/ship-ghost-movement.mjs";
+import { shipSceneScale } from "../rules/ship-movement-units.mjs";
 
 const CREW_SKILL_ROLLS = {
   gunner: { skill: "Eingebettete", roleName: "gunner" },
@@ -26,6 +27,14 @@ const CREW_SKILL_ROLLS = {
 function number(value) {
   const result = Number(value);
   return Number.isFinite(result) ? result : 0;
+}
+
+function movementDisplay(x, y) {
+  const scale = shipSceneScale(globalThis.canvas?.scene);
+  const metresPerUnit = scale.metresPerUnit || 1;
+  const vx = number(x) / metresPerUnit, vy = number(y) / metresPerUnit;
+  const format = value => (Math.abs(value) < 0.05 ? 0 : value).toFixed(1);
+  return { x: format(vx), y: format(vy), unit: scale.metresPerUnit ? scale.unit : "m" };
 }
 
 function designInput(design = {}) {
@@ -224,10 +233,10 @@ export async function postShipAttackMessage(actor, outcome, { updateRequest = nu
 export class SciFiShipSheet extends ActorSheet {
   constructor(...args) {
     super(...args);
-    this._acceleration = { x: 0, y: 0 };
     this._attackBonus = 0;
     this._editingDesign = false;
     this._pendingDesign = null;
+    this._shipGhostPlan = null;
   }
 
   static get defaultOptions() {
@@ -304,8 +313,7 @@ export class SciFiShipSheet extends ActorSheet {
       damage: displayShipNumber(bepToKBep(shipWeaponShotOutput(this.actor, firingProfile).damage), 1),
       hasWeapon: !!selectedWeapon,
     };
-    context.acceleration = this._acceleration;
-    context.speed = Math.hypot(number(system.movement?.velocityX), number(system.movement?.velocityY));
+    context.movementDisplay = movementDisplay(system.movement?.velocityX, system.movement?.velocityY);
     return context;
   }
 
@@ -352,9 +360,36 @@ export class SciFiShipSheet extends ActorSheet {
     html.find("[data-field='design-hull-thickness']").on("input change", this._onPendingHullThicknessChange.bind(this));
     html.find("[data-field='design-component-mass']").on("input change", this._onPendingComponentMassChange.bind(this));
     html.find("input[inputmode='decimal']").on("focus", this._onSelectNumericInput.bind(this));
-    html.find("[data-field='acceleration-x']").on("input change", this._onAccelerationChange.bind(this));
-    html.find("[data-field='acceleration-y']").on("input change", this._onAccelerationChange.bind(this));
-    html.find("[data-action='apply-acceleration']").on("click", this._onApplyAcceleration.bind(this));
+    html.find("[data-action='plan-ship-movement']").on("click", () => {
+      this._shipGhostPlan = startShipGhostPrototype(this.actor, {
+        onChange: velocity => { this._shipGhostVelocity = velocity; this._syncShipGhostPlan(); },
+        onEnd: () => { this._shipGhostPlan = null; this._shipGhostVelocity = null; this._syncShipGhostPlan(); },
+      });
+      this._syncShipGhostPlan();
+    });
+    html.find("[data-action='confirm-ship-movement']").on("click", () => this._shipGhostPlan?.confirm());
+    html.find("[data-action='cancel-ship-movement']").on("click", () => this._shipGhostPlan?.cancel());
+    this._syncShipGhostPlan();
+  }
+
+  _syncShipGhostPlan() {
+    const html = this.element;
+    html?.find("[data-ship-ghost-plan]").prop("hidden", !this._shipGhostPlan);
+    html?.find("[data-ship-ghost-start]").prop("hidden", !!this._shipGhostPlan);
+    const velocity = this._shipGhostPlan && this._shipGhostVelocity
+      ? this._shipGhostVelocity
+      : { x: this.actor.system.movement?.velocityX, y: this.actor.system.movement?.velocityY };
+    const display = movementDisplay(velocity.x, velocity.y);
+    html?.find("[data-ship-velocity-x]").text(display.x);
+    html?.find("[data-ship-velocity-y]").text(display.y);
+    html?.find("[data-ship-velocity-unit]").text(`${display.unit}/s`);
+    const energy = this._shipGhostPlan ? this._shipGhostVelocity?.energyKws ?? 0 : 0;
+    html?.find("[data-ship-propulsion-energy]").text(displayShipNumber(energy));
+  }
+
+  async close(options) {
+    this._shipGhostPlan?.cancel();
+    return super.close(options);
   }
 
   async _onDrop(event) {
@@ -557,6 +592,7 @@ export class SciFiShipSheet extends ActorSheet {
   _previewAttackTimeDimension(event) {
     const firing = shipFiringProfile(this.actor, { timeDimension: event.currentTarget.value });
     this._showFiringProfile(this._firingRoot(event.currentTarget), firing);
+    this._shipGhostPlan?.setDuration(firing.seconds);
   }
 
   _previewAttackEnergy(event) {
@@ -570,6 +606,7 @@ export class SciFiShipSheet extends ActorSheet {
   async _saveAttackTimeDimension(value) {
     const timeDimension = shipFiringDimension(value);
     const firing = shipFiringProfile(this.actor, { timeDimension });
+    this._shipGhostPlan?.setDuration(firing.seconds);
     await this.actor.update({
       "system.firing.timeDimension": timeDimension,
       "system.firing.energyMws": firing.energyMws,
@@ -673,23 +710,6 @@ export class SciFiShipSheet extends ActorSheet {
       return;
     }
     await this.actor.update(generation.updateData);
-  }
-
-  _onAccelerationChange(event) {
-    const axis = event.currentTarget.dataset.field === "acceleration-x" ? "x" : "y";
-    this._acceleration[axis] = number(event.currentTarget.value);
-  }
-
-  async _onApplyAcceleration(event) {
-    event.preventDefault();
-    await this.submit({ preventClose: true });
-    const movement = applyShipAcceleration(this.actor, this._acceleration);
-    if (!movement.affordable) {
-      ui.notifications.warn(`Insufficient energy: this manoeuvre needs ${movement.cost} kWs.`);
-      return;
-    }
-    await this.actor.update(movement.updateData);
-    this._acceleration = { x: 0, y: 0 };
   }
 
   async _postAttackMessage(outcome, { updateRequest = null } = {}) {
