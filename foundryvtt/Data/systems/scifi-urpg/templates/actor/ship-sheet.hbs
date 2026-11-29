@@ -4,28 +4,24 @@
     <div class="ship-header-fields">
       <div class="ship-title-row">
         <input class="ship-name" name="name" type="text" value="{{actor.name}}" placeholder="Ship name">
-        <div class="ship-design-origin"><span>Design</span><strong>{{#if isCustomDesign}}Custom{{else}}Standard{{/if}} · Mk-{{design.baseMark}}</strong></div>
-      </div>
-      <div class="ship-status-grid">
-        <label><span>Battery (MWs)</span><input name="system.energy.value" type="text" inputmode="decimal" min="0" max="{{batteryMaxDisplay}}" value="{{batteryDisplay}}"> / {{batteryMaxDisplay}}</label>
-        <label><span>Shields (kBEP)</span><input name="system.shields.value" type="text" inputmode="decimal" min="0" max="{{shieldsMaxDisplay}}" value="{{shieldsDisplay}}"> / {{shieldsMaxDisplay}}</label>
-        <label class="ship-damage-status"><span>Damage (t){{#if hasDamagePenalty}}<strong>−{{damagePenaltyDisplay}}</strong>{{/if}}</span><input name="system.damage" type="number" inputmode="decimal" min="0" step="0.1" value="{{damageInput}}" placeholder="-"></label>
+        <label><span>Damage penalty</span><input type="number" data-field="damage-penalty" min="0" step="1" value="{{damagePenaltyInput}}" placeholder="-"></label>
       </div>
       <div class="ship-attack-row">
-        <div class="equipped-weapon-display"><span>Weapon</span><strong>{{attack.weaponName}}</strong></div>
+        <button type="button" class="ship-skill-roll" data-action="generate-reactor-energy">Reactor energy</button>
+        <label><span>Battery (MWs)</span><input class="ship-battery-input" name="system.energy.value" type="text" inputmode="decimal" min="0" max="{{batteryMaxDisplay}}" value="{{batteryDisplay}}" style="--battery-charge: {{batteryPercent}}%"></label>
         <label><span>Modifier</span><input type="text" inputmode="decimal" data-field="attack-bonus" value="{{attack.bonusInput}}" step="1" placeholder="-"></label>
-        <div class="ship-header-attack-control"><span class="ship-header-attack-label">&nbsp;</span><div class="ship-header-attack-row"><button type="button" class="attack-button ship-skill-roll" data-action="attack-target" data-macro-action="shipAttack" draggable="true" title="Drag to hotbar or attack" {{#unless attack.hasWeapon}}disabled{{/unless}}>Attack</button></div></div>
-      </div>
-      <div class="ship-firing-sliders">
-        <div class="ship-firing-slider ship-time-slider"><strong data-output="attack-seconds">{{attack.seconds}} s</strong><div class="ship-firing-slider-row"><button type="button" data-action="nudge-attack-time" data-delta="-5" title="Shorter firing time">−</button><input type="range" min="-50" max="50" step="5" data-field="attack-time-dimension" value="{{attack.timeDimension}}"><button type="button" data-action="nudge-attack-time" data-delta="5" title="Longer firing time">+</button></div><small data-output="attack-time-bonus">{{attack.timeBonus}}</small></div>
-        <div class="ship-firing-slider ship-energy-slider"><strong data-output="attack-energy-mws">{{attack.energyMws}} MWs</strong><div class="ship-firing-slider-row"><button type="button" data-action="nudge-attack-energy" data-delta="-1" title="Reduce firing energy" {{#unless attack.hasWeapon}}disabled{{/unless}}>−</button><input type="range" min="0" max="{{attack.maximumEnergyMws}}" step="1" data-field="attack-energy-mws" value="{{attack.energyMws}}" {{#unless attack.hasWeapon}}disabled{{/unless}}><button type="button" data-action="nudge-attack-energy" data-delta="1" title="Increase firing energy" {{#unless attack.hasWeapon}}disabled{{/unless}}>+</button></div><small data-output="attack-damage">{{attack.damage}} kBEP</small></div>
+        <button type="button" class="attack-button ship-skill-roll" data-action="attack-target" data-macro-action="shipAttack" draggable="true" title="Drag to hotbar or attack" {{#unless attack.hasWeapon}}disabled{{/unless}}>Attack</button>
       </div>
     </div>
+    <div class="ship-firing-sliders">
+        <div class="ship-firing-slider ship-time-slider"><span class="ship-slider-label">Duration</span><div class="ship-slider-content"><strong data-output="attack-seconds">{{attack.seconds}} s</strong><div class="ship-firing-slider-row"><button type="button" data-action="nudge-attack-time" data-delta="-5" title="Shorter firing time">−</button><input type="range" min="0" max="50" step="5" data-field="attack-time-dimension" value="{{attack.timeDimension}}"><button type="button" data-action="nudge-attack-time" data-delta="5" title="Longer firing time">+</button></div><small data-output="attack-time-bonus">{{attack.timeBonus}}</small></div></div>
+        <div class="ship-firing-slider ship-energy-slider"><span class="ship-slider-label">Weapons</span><div class="ship-slider-content"><strong data-output="attack-energy-mws">{{attack.energyMws}} MWs</strong><div class="ship-firing-slider-row"><button type="button" data-action="nudge-attack-energy" data-delta="-5" title="Reduce firing energy" {{#unless attack.hasWeapon}}disabled{{/unless}}>−</button><input type="range" min="0" max="100" step="5" data-field="attack-energy-mws" value="{{attack.energyPercent}}" aria-label="Firing energy" {{#unless attack.hasWeapon}}disabled{{/unless}}><button type="button" data-action="nudge-attack-energy" data-delta="5" title="Increase firing energy" {{#unless attack.hasWeapon}}disabled{{/unless}}>+</button></div><small data-output="attack-damage">{{attack.damage}} kBEP</small></div></div>
+        <div class="ship-firing-slider ship-shield-control"><span class="ship-slider-label">Shields</span><div class="ship-slider-content"><strong><output data-output="shield-charge">{{shieldsDisplay}}</output> kBEP</strong><div class="ship-firing-slider-row"><button type="button" data-action="nudge-shield-charge" data-delta="-1000" title="Reduce shields by 1 kBEP">−</button><input type="range" min="0" max="{{system.shields.max}}" step="1" value="{{system.shields.value}}" data-field="shield-charge" aria-label="Shield charge"><button type="button" data-action="nudge-shield-charge" data-delta="1000" title="Increase shields by 1 kBEP">+</button></div></div></div>
+      </div>
   </header>
 
   <nav class="sheet-tabs tabs" data-group="primary">
     <a class="item" data-tab="overview">Overview</a>
-    <a class="item" data-tab="weapons">Weapons</a>
     <a class="item" data-tab="crew">Crew</a>
     <a class="item" data-tab="movement">Movement</a>
     <a class="item" data-tab="notes">Notes</a>
@@ -33,12 +29,8 @@
 
   <section class="sheet-body">
     <div class="tab" data-group="primary" data-tab="overview">
-      <div class="ship-operation-toolbar">
-        <button type="button" data-action="recharge-shields">Recharge shields</button>
-        <button type="button" data-action="generate-reactor-energy">Generate reactor energy ({{attack.seconds}} s)</button>
-      </div>
       <section class="ship-design-panel">
-        <div class="ship-design-heading"><div><h2>Ship design</h2><p>{{#if isCustomDesign}}Custom design based on Mk-{{design.baseMark}}.{{else}}Standard Mk-{{design.baseMark}} design.{{/if}}</p></div><button type="button" class="{{#if editingDesign}}active{{/if}}" data-action="toggle-design-edit">{{#if editingDesign}}Done{{else}}Edit{{/if}}</button></div>
+        <div class="ship-design-heading"><div class="ship-design-summary" {{#if editingDesign}}hidden{{/if}}><span>Ship design</span><strong>{{#if isCustomDesign}}Custom {{/if}}Mk-{{design.baseMark}}</strong></div><button type="button" class="{{#if editingDesign}}active{{/if}}" data-action="toggle-design-edit">{{#if editingDesign}}Done{{else}}Edit{{/if}}</button></div>
         <div class="ship-design-editor" {{#unless editingDesign}}hidden{{/unless}}>
           <div class="ship-stat-grid">
             <label><span>Mk</span><select data-field="design-mark"><option value="I" {{#if (eq designEdit.baseMark "I")}}selected{{/if}}>I</option><option value="II" {{#if (eq designEdit.baseMark "II")}}selected{{/if}}>II</option><option value="III" {{#if (eq designEdit.baseMark "III")}}selected{{/if}}>III</option><option value="IV" {{#if (eq designEdit.baseMark "IV")}}selected{{/if}}>IV</option><option value="V" {{#if (eq designEdit.baseMark "V")}}selected{{/if}}>V</option></select></label>
@@ -50,51 +42,38 @@
             <label><span>Shields (t)</span><input data-field="design-component-mass" data-design-override="shieldMassOverride" type="text" inputmode="decimal" min="0" step="0.001" value="{{designEditSpecification.shieldMass}}"></label>
             <label><span>Guns (t)</span><input data-field="design-component-mass" data-design-override="gunMassOverride" type="text" inputmode="decimal" min="0" step="0.001" value="{{designEditSpecification.gunMass}}"></label>
           </div>
-          <p class="ship-rule-note">Recommended masses follow the selected Mk allocation: generator and shields each receive half the battery mass, while guns receive twice it. Editing one keeps the other recommendations intact.</p>
         </div>
       </section>
       <div class="ship-stat-grid">
-        <div><span>Length</span><strong>{{specificationDisplay.length}} m</strong></div>
-        <div><span>Tonnage</span><strong>{{specificationDisplay.tonnage}} t</strong></div>
-        <div><span>Surface</span><strong>{{specificationDisplay.surface}} m³</strong></div>
-        <div><span>Hull thickness</span><strong>{{specificationDisplay.hullThickness}} mm</strong></div>
-        <div><span>Hull mass</span><strong>{{specificationDisplay.hullMass}} t</strong></div>
-        <div><span>Hull armor</span><strong>{{specificationDisplay.hullProtection}} BEP</strong></div>
-        <div><span>Battery mass</span><strong>{{specificationDisplay.batteryMass}} t</strong></div>
-        <div><span>Battery capacity</span><strong>{{specificationDisplay.batteryCapacity}} MWs</strong></div>
-        <div><span>Generator mass</span><strong>{{specificationDisplay.generatorMass}} t</strong></div>
-        <div><span>Generator output</span><strong>{{specificationDisplay.generatorOutput}} kW</strong></div>
-        <div><span>Shield mass</span><strong>{{specificationDisplay.shieldMass}} t</strong></div>
-        <div><span>Shield capacity</span><strong>{{specificationDisplay.shieldCapacity}} kBEP</strong></div>
-        <div><span>Gun mass</span><strong>{{specificationDisplay.gunMass}} t</strong></div>
-        <div><span>Gun rate</span><strong>{{specificationDisplay.gunRate}} kBEP/s</strong></div>
-        <div><span>Gun power</span><strong>{{specificationDisplay.gunPower}} MW</strong></div>
-        <div><span>Gun count</span><strong>{{specificationDisplay.gunCount}}</strong></div>
-        <div><span>Nominal crew</span><strong>{{specificationDisplay.crew}}</strong></div>
-        <div><span>Payload</span><strong>{{specificationDisplay.freeTonnage}} t</strong></div>
+        <div><span>Length</span><strong data-specification="length">{{specificationDisplay.length}} m</strong></div>
+        <div><span>Tonnage</span><strong data-specification="tonnage">{{specificationDisplay.tonnage}} t</strong></div>
+        <div><span>Damage</span><strong>{{damageTonnageDisplay}} t</strong></div>
+        <div><span>Hull thickness</span><strong data-specification="hullThickness">{{specificationDisplay.hullThickness}} mm</strong></div>
+        <div><span>Hull mass</span><strong data-specification="hullMass">{{specificationDisplay.hullMass}} t</strong></div>
+        <div><span>Hull armor</span><strong data-specification="hullProtection">{{specificationDisplay.hullProtection}} BEP</strong></div>
+        <div><span>Battery mass</span><strong data-specification="batteryMass">{{specificationDisplay.batteryMass}} t</strong></div>
+        <div><span>Battery capacity</span><strong data-specification="batteryCapacity">{{specificationDisplay.batteryCapacity}} MWs</strong></div>
+        <div><span>Generator mass</span><strong data-specification="generatorMass">{{specificationDisplay.generatorMass}} t</strong></div>
+        <div><span>Generator output</span><strong data-specification="generatorOutput">{{specificationDisplay.generatorOutput}} kW</strong></div>
+        <div><span>Shield mass</span><strong data-specification="shieldMass">{{specificationDisplay.shieldMass}} t</strong></div>
+        <div><span>Shield capacity</span><strong data-specification="shieldCapacity">{{specificationDisplay.shieldCapacity}} kBEP</strong></div>
+        <div><span>Gun mass</span><strong data-specification="gunMass">{{specificationDisplay.gunMass}} t</strong></div>
+        <div><span>Gun rate</span><strong data-specification="gunRate">{{specificationDisplay.gunRate}} kBEP/s</strong></div>
+        <div><span>Gun power</span><strong data-specification="gunPower">{{specificationDisplay.gunPower}} MW</strong></div>
+        <div><span>Gun count</span><strong data-specification="gunCount">{{specificationDisplay.gunCount}}</strong></div>
+        <div><span>Nominal crew</span><strong data-specification="crew">{{specificationDisplay.crew}}</strong></div>
+        <div><span>Payload</span><strong data-specification="freeTonnage">{{specificationDisplay.freeTonnage}} t</strong></div>
       </div>
-      <p class="ship-rule-note">Shields cover every direction. Remaining damage is reduced by fixed hull armor, then each kBEP that gets through destroys 1 t. Shields and hull armor do not take conventional Loss.</p>
-    </div>
-
-    <div class="tab" data-group="primary" data-tab="weapons">
-      <div class="ship-toolbar"><span>Every weapon fires independently and may target any direction.</span><button type="button" class="ship-add-weapon" data-action="add-weapon">Add weapon</button></div>
-      {{#each weapons}}
-        <article class="ship-weapon-row{{#if selected}} selected{{/if}}">
-          <button type="button" class="ship-weapon-select" data-action="select-weapon" data-item-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}"><img src="{{img}}" alt=""><span><strong>{{name}}</strong><span>Damage {{bep}} kBEP · Energy {{energy}} MWs · Range {{rangeModifier}}</span></span></button>
-          <div class="ship-weapon-actions"><button type="button" data-action="edit-weapon" data-item-id="{{id}}">Edit</button><button type="button" data-action="delete-weapon" data-item-id="{{id}}">Delete</button></div>
-        </article>
-      {{else}}<p>No ship weapons. Add one here or drag a Ship Weapon item onto this ship.</p>{{/each}}
-      <p class="ship-rule-note">Gun output is shared equally between weapon entries. At 5 km the range modifier is 0; each doubling of distance is −6.</p>
     </div>
 
     <div class="tab" data-group="primary" data-tab="crew">
       <div class="ship-crew-toolbar">
         <div class="ship-crew-rolls">
-          <div class="ship-crew-roll"><span>Eingebettete</span><button type="button" class="skill-roll" data-action="roll-crew-skill" data-macro-action="shipCrewSkill" data-crew-role="gunner" draggable="true" title="Drag to hotbar or roll Eingebettete">Roll</button></div>
-          <div class="ship-crew-roll"><span>Raumfahrzeuge</span><button type="button" class="skill-roll" data-action="roll-crew-skill" data-macro-action="shipCrewSkill" data-crew-role="pilot" draggable="true" title="Drag to hotbar or roll Raumfahrzeuge">Roll</button></div>
+          <button type="button" data-action="roll-crew-skill" data-macro-action="shipCrewSkill" data-crew-role="gunner" draggable="true" title="Drag to hotbar or roll Eingebettete ⊕ Energiewaffen">Eingebettete ⊕ Energiewaffen</button>
+          <button type="button" data-action="roll-crew-skill" data-macro-action="shipCrewSkill" data-crew-role="pilot" draggable="true" title="Drag to hotbar or roll Raumfahrzeuge">Raumfahrzeuge</button>
         </div>
       </div>
-      <p class="ship-crew-hint">Drag Actors here to add physical crew members. Assign each member to Pilot, Gunner, or both.</p>
+      <p class="ship-crew-hint">Drag Actors here to add crew members.</p>
       {{#each crewMembers}}
         <article class="ship-crew-row">
           <img src="{{img}}" alt="">
@@ -108,7 +87,7 @@
 
     <div class="tab" data-group="primary" data-tab="movement">
       <div class="ship-crew-toolbar">
-        <div class="ship-crew-rolls" data-ship-ghost-start><button type="button" data-action="plan-ship-movement">Plan movement</button></div>
+        <div class="ship-crew-rolls" data-ship-ghost-start><button type="button" data-action="plan-ship-movement">Move</button></div>
         <div data-ship-ghost-plan hidden><div class="ship-crew-rolls"><button type="button" data-action="confirm-ship-movement">Confirm</button><button type="button" data-action="cancel-ship-movement">Cancel</button></div></div>
       </div>
       <div class="ship-stat-grid"><div><span>Velocity X</span><strong><span data-ship-velocity-x>{{movementDisplay.x}}</span> <span data-ship-velocity-unit>{{movementDisplay.unit}}/s</span></strong></div><div><span>Velocity Y</span><strong><span data-ship-velocity-y>{{movementDisplay.y}}</span> <span data-ship-velocity-unit>{{movementDisplay.unit}}/s</span></strong></div><div><span>Propulsion energy</span><strong><span data-ship-propulsion-energy>0</span> kWs</strong></div></div>

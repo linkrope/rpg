@@ -50,7 +50,7 @@ export function migrateShipSystemUnits(source = {}, unitsVersion = 0) {
     "flags.scifi-urpg.shipUnitsVersion": SHIP_UNITS_VERSION,
     ...resourceMigration(source.shields, "system.shields", shieldConversion, ["value"]),
     ...(legacyDisplayUnits ? resourceMigration(source.energy, "system.energy", mwsToKws, ["value"]) : {}),
-    "system.firing.timeDimension": Number(source.firing?.timeDimension) || 0,
+    "system.firing.timeDimension": Math.max(0, Number(source.firing?.timeDimension) || 0),
     "system.firing.energyMws": source.firing?.energyMws === undefined || source.firing?.energyMws === null
       ? null
       : Math.max(0, Math.floor(number(source.firing.energyMws))),

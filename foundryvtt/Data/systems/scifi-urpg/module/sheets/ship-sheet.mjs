@@ -2,7 +2,7 @@ import { actorNameElement, postRollCard } from "../chat.mjs";
 import { distanceToTarget } from "../rules/distance.mjs";
 import {
   generateReactorEnergy,
-  rechargeShields,
+  setShieldCharge,
   resolveShipAttack,
   shipDamagePenalty,
   shipCrewRoleTotal,
@@ -13,14 +13,13 @@ import {
   shipWeaponShotOutput,
 } from "../rules/ship-combat.mjs";
 import { calculateShipSpecification, SHIP_PROFILES, standardShipDesign } from "../rules/ship-design.mjs";
-import { starterShipWeaponSource } from "../constants.mjs";
 import { n5Formula, rollN5 } from "../rules/dice.mjs";
 import { bepToKBep, kBepToBep, kwsToMws, mwsToKws } from "../rules/ship-units.mjs";
 import { startShipGhostPrototype } from "../../prototypes/ship-ghost-movement.mjs";
 import { shipSceneScale } from "../rules/ship-movement-units.mjs";
 
 const CREW_SKILL_ROLLS = {
-  gunner: { skill: "Eingebettete", roleName: "gunner" },
+  gunner: { skill: "Eingebettete + Energiewaffen", roleName: "gunner" },
   pilot: { skill: "Raumfahrzeuge", roleName: "pilot" },
 };
 
@@ -63,6 +62,12 @@ function displayShipNumber(value, fractionDigits = 3) {
   const factor = 10 ** fractionDigits;
   const rounded = Math.round((number(value) + Number.EPSILON) * factor) / factor;
   return String(rounded);
+}
+
+function firingEnergyPercent(ship, firing) {
+  if (ship.system.firing?.energyPercent != null) return Math.min(100, Math.max(0, Math.round(number(ship.system.firing.energyPercent) / 5) * 5));
+  const full = shipFiringProfile(ship, { timeDimension: firing.timeDimension, energyPercent: 100 });
+  return full.energyMws > 0 ? Math.min(100, Math.max(0, Math.round(firing.energyMws / full.energyMws * 20) * 5)) : 100;
 }
 
 function displayFiringSeconds(seconds) {
@@ -135,11 +140,13 @@ export async function rollShipCrewSkill(actor, role) {
 }
 
 export async function shipAttack(actor, { bonus = 0, firingProfile = null } = {}) {
-  const weapon = actor.items.get(actor.system.weapon?.selected)
-    ?? actor.items.find((item) => item.type === "shipWeapon");
+  if (shipWeaponOutput(actor).damage <= 0) {
+    ui.notifications.warn("This ship has no gun output.");
+    return;
+  }
   const targetToken = game.user?.targets?.size === 1 ? [...game.user.targets][0] : null;
   const target = targetToken?.actor;
-  if (!weapon || target?.type !== "ship") {
+  if (target?.type !== "ship") {
     ui.notifications.warn("Target exactly one SciFi ship before firing.");
     return;
   }
@@ -156,14 +163,13 @@ export async function shipAttack(actor, { bonus = 0, firingProfile = null } = {}
   const selectedProfile = firingProfile ?? shipFiringProfile(actor, actor.system.firing);
   const energyCost = shipWeaponEnergyCost(actor, selectedProfile);
   if (energyCost > number(actor.system.energy?.value)) {
-    ui.notifications.warn(`Insufficient energy: firing ${weapon.name} needs ${displayShipNumber(kwsToMws(energyCost))} MWs.`);
+    ui.notifications.warn(`Insufficient energy: firing the ship weapon needs ${displayShipNumber(kwsToMws(energyCost))} MWs.`);
     return;
   }
 
   const outcome = resolveShipAttack({
     attacker: actor,
     target,
-    weapon,
     crewMembers,
     targetCrewMembers: resolvedCrewMembers(target),
     bonus,
@@ -184,7 +190,7 @@ export async function postShipAttackMessage(actor, outcome, { updateRequest = nu
   const gunneryBeforeDamage = outcome.gunneryBeforeDamage ?? outcome.gunnery;
   const evasionBeforeDamage = outcome.evasionBeforeDamage ?? outcome.evasion;
   const formula = [
-    `${gunneryBeforeDamage} (Eingebettete)`,
+    `${gunneryBeforeDamage} (Eingebettete + Energiewaffen)`,
     outcome.attackerDamage ? `− ${displayShipNumber(outcome.attackerDamage, 0)} (damage)` : null,
     outcome.bonus ? `${outcome.bonus >= 0 ? "+" : "−"} ${Math.abs(outcome.bonus)} (Modifier)` : null,
     outcome.timeBonus ? `${outcome.timeBonus >= 0 ? "+" : "−"} ${Math.abs(outcome.timeBonus)} (duration)` : null,
@@ -204,7 +210,7 @@ export async function postShipAttackMessage(actor, outcome, { updateRequest = nu
     : "";
   const content = `
     <div class="scifi-urpg-chat-card attack-card">
-      <h3>Eingebettete</h3>
+      <h3>Eingebettete + Energiewaffen</h3>
       <p>${actorNameElement(actor)} attacks ${actorNameElement(outcome.target)} with ${weaponName}</p>
       <div class="roll-formula">${foundry.utils.escapeHTML(formula)}</div>
       <div class="roll-result">${outcome.result.toFixed(1)}</div>
@@ -213,7 +219,7 @@ export async function postShipAttackMessage(actor, outcome, { updateRequest = nu
     </div>`;
   const publicContent = `
     <div class="scifi-urpg-chat-card attack-card">
-      <h3>Eingebettete</h3>
+      <h3>Eingebettete + Energiewaffen</h3>
       <p>${actorNameElement(actor)} attacks ${actorNameElement(outcome.target)} with ${weaponName}</p>
       <div class="roll-result">${outcome.result.toFixed(1)}</div>
       ${outcome.energyCost ? `<p>${displayShipNumber(kwsToMws(outcome.energyCost))} MWs expended.</p>` : ""}
@@ -263,11 +269,15 @@ export class SciFiShipSheet extends ActorSheet {
     context.specificationDisplay = context.specification ? displaySpecification(context.specification) : null;
     context.batteryDisplay = displayShipNumber(kwsToMws(system.energy?.value), 1);
     context.batteryMaxDisplay = displayShipNumber(kwsToMws(system.energy?.max), 1);
-    context.shieldsDisplay = displayShipNumber(bepToKBep(system.shields?.value));
+    context.batteryPercent = number(system.energy?.max) > 0
+      ? Math.min(100, Math.max(0, number(system.energy?.value) / number(system.energy.max) * 100)) : 0;
+    context.shieldsDisplay = displayShipNumber(bepToKBep(system.shields?.value), 1);
     context.shieldsMaxDisplay = displayShipNumber(bepToKBep(system.shields?.max));
     context.damageInput = inputShipNumber(system.damage);
+    context.damageTonnageDisplay = displayShipNumber(system.damage, 1);
     const damagePenalty = shipDamagePenalty(this.actor);
     context.damagePenaltyDisplay = displayShipNumber(damagePenalty, 0);
+    context.damagePenaltyInput = damagePenalty ? String(damagePenalty) : "";
     context.hasDamagePenalty = damagePenalty > 0;
     context.isCustomDesign = context.design.mode === "custom";
     context.editingDesign = this._editingDesign;
@@ -287,31 +297,17 @@ export class SciFiShipSheet extends ActorSheet {
         gunner: !!member.gunner,
       }] : [];
     });
-    const weapons = this.actor.items
-      .filter((item) => item.type === "shipWeapon")
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        img: item.img,
-        bep: displayShipNumber(bepToKBep(shipWeaponOutput(this.actor).damage)),
-        energy: displayShipNumber(kwsToMws(shipWeaponEnergyCost(this.actor))),
-        rangeModifier: number(item.system.rangeModifier),
-        selected: item.id === system.weapon?.selected,
-      }));
-    const selectedWeapon = weapons.find((weapon) => weapon.selected) ?? weapons[0] ?? null;
     const firingProfile = shipFiringProfile(this.actor, system.firing);
-    context.weapons = weapons;
     context.attack = {
-      weapon: selectedWeapon,
-      weaponName: selectedWeapon?.name ?? "No weapon selected",
       bonusInput: this._attackBonus || "",
       timeDimension: firingProfile.timeDimension,
       seconds: displayFiringSeconds(firingProfile.seconds),
       timeBonus: firingProfile.timeDimension >= 0 ? `+${firingProfile.timeDimension}` : String(firingProfile.timeDimension),
-      energyMws: firingProfile.energyMws,
+      energyMws: displayShipNumber(firingProfile.energyMws),
+      energyPercent: firingEnergyPercent(this.actor, firingProfile),
       maximumEnergyMws: firingProfile.maximumEnergyMws,
       damage: displayShipNumber(bepToKBep(shipWeaponShotOutput(this.actor, firingProfile).damage), 1),
-      hasWeapon: !!selectedWeapon,
+      hasWeapon: shipWeaponOutput(this.actor).damage > 0,
     };
     context.movementDisplay = movementDisplay(system.movement?.velocityX, system.movement?.velocityY);
     return context;
@@ -341,25 +337,25 @@ export class SciFiShipSheet extends ActorSheet {
     html.find("[data-action='attack-target']").on("click", this._onAttackTarget.bind(this));
     html.find("[data-macro-action]").on("dragstart", this._onDragRollMacro.bind(this));
     html.find("[data-field='attack-bonus']").on("input change", this._onAttackBonusChange.bind(this));
+    html.find("[data-field='damage-penalty']").on("change", this._onDamagePenaltyChange.bind(this));
     html.find("[data-field='attack-time-dimension']").on("input", this._previewAttackTimeDimension.bind(this));
     html.find("[data-field='attack-time-dimension']").on("change", this._onAttackTimeDimensionChange.bind(this));
     html.find("[data-action='nudge-attack-time']").on("click", this._onAttackTimeNudge.bind(this));
     html.find("[data-field='attack-energy-mws']").on("input", this._previewAttackEnergy.bind(this));
     html.find("[data-field='attack-energy-mws']").on("change", this._onAttackEnergyChange.bind(this));
     html.find("[data-action='nudge-attack-energy']").on("click", this._onAttackEnergyNudge.bind(this));
-    html.find("[data-action='select-weapon']").on("click", this._onSelectWeapon.bind(this));
-    html.find("[data-action='add-weapon']").on("click", this._onAddWeapon.bind(this));
-    html.find("[data-action='edit-weapon']").on("click", this._onEditWeapon.bind(this));
-    html.find("[data-action='delete-weapon']").on("click", this._onDeleteWeapon.bind(this));
-    html.find("[data-action='recharge-shields']").on("click", this._onRechargeShields.bind(this));
+    html.find("[data-field='shield-charge']").on("input", this._previewShieldCharge.bind(this));
+    html.find("[data-field='shield-charge']").on("change", this._onShieldChargeChange.bind(this));
+    html.find("[data-action='nudge-shield-charge']").on("click", this._onShieldChargeNudge.bind(this));
     html.find("[data-action='generate-reactor-energy']").on("click", this._onGenerateReactorEnergy.bind(this));
     html.find("[data-action='toggle-design-edit']").on("click", this._onToggleDesignEdit.bind(this));
     html.find("[data-field='design-mark']").on("change", this._onPendingDesignMarkChange.bind(this));
-    html.find("[data-field='design-length']").on("change", this._onPendingDesignLengthChange.bind(this));
+    html.find("[data-field='design-length']").on("input change", this._onPendingDesignLengthChange.bind(this));
     html.find("[data-field='design-tonnage-override']").on("input change", this._onPendingDesignTonnageOverrideChange.bind(this));
     html.find("[data-field='design-hull-thickness']").on("input change", this._onPendingHullThicknessChange.bind(this));
     html.find("[data-field='design-component-mass']").on("input change", this._onPendingComponentMassChange.bind(this));
     html.find("input[inputmode='decimal']").on("focus", this._onSelectNumericInput.bind(this));
+    html.find("input[name='system.energy.value']").on("input", this._previewBatteryCharge.bind(this));
     html.find("[data-action='plan-ship-movement']").on("click", () => {
       this._shipGhostPlan = startShipGhostPrototype(this.actor, {
         onChange: velocity => { this._shipGhostVelocity = velocity; this._syncShipGhostPlan(); },
@@ -393,13 +389,14 @@ export class SciFiShipSheet extends ActorSheet {
   }
 
   async _onDrop(event) {
+    const data = TextEditor.getDragEventData(event);
+    if (data?.type === "Item") return false;
     // Foundry's DragDrop controller can retarget a drop to the form instead of
     // the element under the pointer. In that case, use the visible Crew tab.
     const crewTab = event.target?.closest?.(".sheet-body .tab[data-tab='crew']")
       ?? this.element?.find(".sheet-body .tab[data-tab='crew'].active")?.[0];
     if (!crewTab) return super._onDrop(event);
 
-    const data = TextEditor.getDragEventData(event);
     if (data?.type !== "Actor") return super._onDrop(event);
     const actor = data.uuid ? await fromUuid(data.uuid) : game.actors?.get(data.id);
     if (actor?.type !== "character") {
@@ -418,6 +415,12 @@ export class SciFiShipSheet extends ActorSheet {
 
   _onSelectNumericInput(event) {
     event.currentTarget.select();
+  }
+
+  _previewBatteryCharge(event) {
+    const maximum = number(this.actor.system.energy?.max);
+    const percent = maximum > 0 ? Math.min(100, Math.max(0, mwsToKws(event.currentTarget.value) / maximum * 100)) : 0;
+    event.currentTarget.style.setProperty("--battery-charge", `${percent}%`);
   }
 
   async _onDeleteCrewMember(event) {
@@ -468,25 +471,17 @@ export class SciFiShipSheet extends ActorSheet {
     this._editingDesign = editing;
     const editor = this.element?.find(".ship-design-editor");
     editor?.prop?.("hidden", !editing);
+    this.element?.find(".ship-design-summary")?.prop?.("hidden", editing);
     const button = this.element?.find("[data-action='toggle-design-edit']");
     const toggledButton = button?.toggleClass?.("active", editing) ?? button;
     toggledButton?.text?.(editing ? "Done" : "Edit");
-  }
-
-  async _ensureStarterShipWeapon() {
-    if (this.actor.items?.some?.((item) => item.type === "shipWeapon")) return;
-    await this._createCalculatedShipWeapon();
-  }
-
-  async _createCalculatedShipWeapon() {
-    await this.actor.createEmbeddedDocuments("Item", [starterShipWeaponSource()]);
   }
 
   _onPendingDesignMarkChange(event) {
     const mark = event.currentTarget.value;
     if (!SHIP_PROFILES[mark]) return;
     this._pendingDesign = standardShipDesign(mark);
-    this._refreshPendingDesignInputs();
+    this._refreshPendingDesignInputs(event.type === "input");
   }
 
   _onPendingDesignLengthChange(event) {
@@ -504,7 +499,7 @@ export class SciFiShipSheet extends ActorSheet {
       shieldMassOverride: null,
       gunMassOverride: null,
     };
-    this._refreshPendingDesignInputs();
+    this._refreshPendingDesignInputs(event.type === "input");
   }
 
   _onPendingDesignTonnageOverrideChange(event) {
@@ -520,7 +515,7 @@ export class SciFiShipSheet extends ActorSheet {
       shieldMassOverride: null,
       gunMassOverride: null,
     };
-    this._refreshPendingDesignInputs();
+    this._refreshPendingDesignInputs(event.type === "input");
   }
 
   _onPendingHullThicknessChange(event) {
@@ -532,7 +527,7 @@ export class SciFiShipSheet extends ActorSheet {
       mode: "custom",
       hullThicknessOverride,
     };
-    this._refreshPendingDesignInputs();
+    this._refreshPendingDesignInputs(event.type === "input");
   }
 
   _onPendingComponentMassChange(event) {
@@ -542,10 +537,16 @@ export class SciFiShipSheet extends ActorSheet {
     const override = value === "" ? null : number(value);
     if (override !== null && override < 0) return;
     this._pendingDesign = { ...(this._pendingDesign ?? designInput(this.actor.system.design)), mode: "custom", [key]: override };
+    this._refreshPendingDesignInputs(true);
   }
 
-  _refreshPendingDesignInputs() {
+  _refreshPendingDesignInputs(preserveInputs = false) {
     const specification = calculateShipSpecification(this._pendingDesign ?? designInput(this.actor.system.design));
+    const units = { length: " m", tonnage: " t", hullThickness: " mm", hullMass: " t", hullProtection: " BEP", batteryMass: " t", batteryCapacity: " MWs", generatorMass: " t", generatorOutput: " kW", shieldMass: " t", shieldCapacity: " kBEP", gunMass: " t", gunRate: " kBEP/s", gunPower: " MW", gunCount: "", crew: "", freeTonnage: " t" };
+    for (const [key, unit] of Object.entries(units)) {
+      this.element?.find(`[data-specification='${key}']`)?.text?.(`${displayShipNumber(specification[key])}${unit}`);
+    }
+    if (preserveInputs) return;
     this.element?.find("[data-field='design-length']")?.val(specification.length);
     this.element?.find("[data-field='design-tonnage-override']")?.val(specification.tonnage);
     this.element?.find("[data-field='design-hull-thickness']")?.val(specification.hullThickness);
@@ -576,6 +577,13 @@ export class SciFiShipSheet extends ActorSheet {
     this._attackBonus = number(event.currentTarget.value);
   }
 
+  async _onDamagePenaltyChange(event) {
+    event.stopPropagation();
+    const penalty = Math.max(0, number(event.currentTarget.value));
+    const tonnage = calculateShipSpecification(this.actor.system.design).tonnage;
+    await this.actor.update({ "system.damage": penalty * tonnage / 20 });
+  }
+
   _firingRoot(element) {
     return $(element).closest(".scifi-urpg-ship-sheet");
   }
@@ -583,10 +591,10 @@ export class SciFiShipSheet extends ActorSheet {
   _showFiringProfile(root, firing) {
     root.find("[data-output='attack-seconds']").text(`${displayFiringSeconds(firing.seconds)} s`);
     root.find("[data-output='attack-time-bonus']").text(firing.timeDimension >= 0 ? `+${firing.timeDimension}` : firing.timeDimension);
-    root.find("[data-output='attack-energy-mws']").text(`${firing.energyMws} MWs`);
+    root.find("[data-output='attack-energy-mws']").text(`${displayShipNumber(firing.energyMws)} MWs`);
     root.find("[data-output='attack-damage']").text(`${displayShipNumber(bepToKBep(shipWeaponShotOutput(this.actor, firing).damage), 1)} kBEP`);
-    root.find("[data-field='attack-energy-mws']").attr("max", firing.maximumEnergyMws).val(firing.energyMws);
-    root.find("[data-action='generate-reactor-energy']").text(`Generate reactor energy (${displayFiringSeconds(firing.seconds)} s)`);
+    const full = shipFiringProfile(this.actor, { timeDimension: firing.timeDimension, energyPercent: 100 });
+    root.find("[data-field='attack-energy-mws']").val(full.energyMws > 0 ? Math.round(firing.energyMws / full.energyMws * 20) * 5 : 100);
   }
 
   _previewAttackTimeDimension(event) {
@@ -598,7 +606,7 @@ export class SciFiShipSheet extends ActorSheet {
   _previewAttackEnergy(event) {
     const firing = shipFiringProfile(this.actor, {
       timeDimension: this.actor.system.firing?.timeDimension,
-      energyMws: event.currentTarget.value,
+      energyPercent: event.currentTarget.value,
     });
     this._showFiringProfile(this._firingRoot(event.currentTarget), firing);
   }
@@ -609,7 +617,7 @@ export class SciFiShipSheet extends ActorSheet {
     this._shipGhostPlan?.setDuration(firing.seconds);
     await this.actor.update({
       "system.firing.timeDimension": timeDimension,
-      "system.firing.energyMws": firing.energyMws,
+      "system.firing.energyPercent": 100,
     });
   }
 
@@ -619,16 +627,12 @@ export class SciFiShipSheet extends ActorSheet {
 
   async _onAttackTimeNudge(event) {
     event.preventDefault();
+    if (event.detail !== 0) event.currentTarget.blur?.();
     await this._saveAttackTimeDimension(shipFiringDimension(this.actor.system.firing?.timeDimension) + number(event.currentTarget.dataset.delta));
   }
 
   async _saveAttackEnergy(value) {
-    const timeDimension = shipFiringDimension(this.actor.system.firing?.timeDimension);
-    const firing = shipFiringProfile(this.actor, {
-      timeDimension,
-      energyMws: value,
-    });
-    await this.actor.update({ "system.firing.energyMws": firing.energyMws });
+    await this.actor.update({ "system.firing.energyPercent": Math.min(100, Math.max(0, Math.round(number(value) / 5) * 5)) });
   }
 
   async _onAttackEnergyChange(event) {
@@ -637,8 +641,9 @@ export class SciFiShipSheet extends ActorSheet {
 
   async _onAttackEnergyNudge(event) {
     event.preventDefault();
+    if (event.detail !== 0) event.currentTarget.blur?.();
     const firing = shipFiringProfile(this.actor, this.actor.system.firing);
-    await this._saveAttackEnergy(firing.energyMws + number(event.currentTarget.dataset.delta));
+    await this._saveAttackEnergy(firingEnergyPercent(this.actor, firing) + number(event.currentTarget.dataset.delta));
   }
 
   _onDragRollMacro(event) {
@@ -659,12 +664,6 @@ export class SciFiShipSheet extends ActorSheet {
     event.originalEvent?.dataTransfer?.setData("text/plain", JSON.stringify(dragData));
   }
 
-  async _onSelectWeapon(event) {
-    event.preventDefault();
-    const weaponId = event.currentTarget.dataset.itemId;
-    if (weaponId) await this.actor.update({ "system.weapon.selected": weaponId });
-  }
-
   async _onAttackTarget(event) {
     event.preventDefault();
     await this.submit({ preventClose: true });
@@ -673,31 +672,27 @@ export class SciFiShipSheet extends ActorSheet {
     });
   }
 
-  async _onAddWeapon(event) {
-    event.preventDefault();
-    await this._createCalculatedShipWeapon();
+  _previewShieldCharge(event) {
+    const transfer = setShieldCharge(this.actor, event.currentTarget.value);
+    const value = transfer.updateData["system.shields.value"] ?? this.actor.system.shields.value;
+    event.currentTarget.value = value;
+    this.element.find("[data-output='shield-charge']").text(displayShipNumber(bepToKBep(value), 1));
   }
 
-  _onEditWeapon(event) {
-    event.preventDefault();
-    this.actor.items.get(event.currentTarget.dataset.itemId)?.sheet?.render(true);
-  }
-
-  async _onDeleteWeapon(event) {
-    event.preventDefault();
-    const item = this.actor.items.get(event.currentTarget.dataset.itemId);
-    if (item) await item.delete();
-  }
-
-  async _onRechargeShields(event) {
-    event.preventDefault();
+  async _onShieldChargeChange(event) {
+    const requested = event.currentTarget.value;
     await this.submit({ preventClose: true });
-    const recharge = rechargeShields(this.actor);
-    if (!recharge.transfer) {
-      ui.notifications.info("Shields are full or the battery is empty.");
-      return;
-    }
-    await this.actor.update(recharge.updateData);
+    const transfer = setShieldCharge(this.actor, requested);
+    if (transfer.transfer) await this.actor.update(transfer.updateData);
+  }
+
+  async _onShieldChargeNudge(event) {
+    event.preventDefault();
+    if (event.detail !== 0) event.currentTarget.blur?.();
+    await this.submit({ preventClose: true });
+    const requested = number(this.actor.system.shields?.value) + number(event.currentTarget.dataset.delta);
+    const transfer = setShieldCharge(this.actor, requested);
+    if (transfer.transfer) await this.actor.update(transfer.updateData);
   }
 
   async _onGenerateReactorEnergy(event) {

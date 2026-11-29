@@ -8,7 +8,7 @@ export const DILITHIUM_KWS_PER_TONNE = 360_000_000;
 export { BEP_PER_KBEP } from "./ship-units.mjs";
 // One kBEP requires 10 MWs (10,000 kWs), or 0.1 BEP per stored kWs.
 export const SHIELD_BEP_PER_KWS = 0.1;
-export const SHIP_FIRING_DIMENSION_MIN = -50;
+export const SHIP_FIRING_DIMENSION_MIN = 0;
 export const SHIP_FIRING_DIMENSION_MAX = 50;
 export const SHIP_FIRING_DIMENSION_STEP = 5;
 
@@ -26,23 +26,12 @@ export function shipRangePenalty(weapon, distance) {
   return Math.min(0, -6 * Math.log2(meters / SHIP_RANGE_BASELINE_METERS) + modifier);
 }
 
-function shipWeaponCount(ship) {
-  const items = ship?.items;
-  const entries = items?.values ? [...items.values()] : Array.isArray(items) ? items : [];
-  return Math.max(1, entries.filter((item) => item?.type === "shipWeapon").length);
-}
-
-/**
- * Weapon effect is derived from the ship's gun-mass allocation. Named weapon
- * items select targets and range modifiers, but never carry their own damage
- * or energy budget. Multiple entries divide the allocated output equally.
- */
+/** Derive the ship's complete weapon output from its gun allocation. */
 export function shipWeaponOutput(ship) {
   const specification = calculateShipSpecification(ship?.system?.design);
-  const weapons = shipWeaponCount(ship);
   return {
-    damage: Math.max(0, Math.round(number(specification.gunRate) * BEP_PER_KBEP / weapons)),
-    energy: Math.max(0, Math.round(number(specification.gunPowerKws) / weapons)),
+    damage: Math.max(0, Math.round(number(specification.gunRate) * BEP_PER_KBEP)),
+    energy: Math.max(0, Math.round(number(specification.gunPowerKws))),
   };
 }
 
@@ -83,10 +72,10 @@ export function shipFiringDamageMultiplier(value) {
 
 /**
  * Derive a weapon profile from the two persisted ship-sheet sliders. Energy
- * is deliberately entered in whole MWs; a missing value means the normal
- * full-energy firing profile, while zero remains a valid throttle setting.
+ * is selected in five-percent steps. Legacy whole-MWs settings remain usable
+ * until the slider is changed; zero remains a valid throttle setting.
  */
-export function shipFiringProfile(ship, { timeDimension = 0, energyMws = null } = {}) {
+export function shipFiringProfile(ship, { timeDimension = 0, energyMws = null, energyPercent = null } = {}) {
   const dimension = shipFiringDimension(timeDimension);
   const seconds = shipFiringSeconds(dimension);
   const output = shipWeaponOutput(ship);
@@ -94,7 +83,10 @@ export function shipFiringProfile(ship, { timeDimension = 0, energyMws = null } 
   const maximumEnergyMws = Math.floor(maximumEnergyKws / KWS_PER_MWS);
   const hasCommittedEnergy = energyMws !== undefined && energyMws !== null && energyMws !== "";
   const requestedMws = Math.max(0, Math.floor(number(energyMws)));
-  const committedMws = hasCommittedEnergy ? Math.min(requestedMws, maximumEnergyMws) : maximumEnergyMws;
+  const hasPercent = energyPercent !== null && energyPercent !== undefined && energyPercent !== "";
+  const percent = Math.min(100, Math.max(0, Math.round(number(energyPercent) / 5) * 5));
+  const committedMws = hasPercent ? maximumEnergyKws / KWS_PER_MWS * percent / 100
+    : hasCommittedEnergy ? Math.min(requestedMws, maximumEnergyMws) : maximumEnergyKws / KWS_PER_MWS;
   const energyKws = mwsToKws(committedMws);
   const fullEnergyRatio = maximumEnergyKws > 0 ? energyKws / maximumEnergyKws : 0;
 
@@ -116,7 +108,9 @@ export function shipWeaponEnergyCost(ship, firingProfile = {}) {
 /** One crew-member entry is a physical person, even when several entries use the same Actor. */
 export function crewMemberRoleValue(member, skill) {
   const actor = member?.actor ?? member;
-  const skillValue = number(actor?.system?.skills?.[skill]?.value);
+  const skills = Array.isArray(skill) ? skill : [skill];
+  const values = skills.map((name) => number(actor?.system?.skills?.[name]?.value));
+  const skillValue = values.length === 1 ? values[0] : combineValues(values);
   const damage = Math.max(0, number(actor?.system?.health?.damage));
   const multitaskingPenalty = member?.pilot && member?.gunner ? 5 : 0;
   return skillValue - multitaskingPenalty - damage;
@@ -127,7 +121,7 @@ export function shipCrewRoleTotal(crewMembers = [], role, skill) {
   // legal. Until then, pass them to the normal combined-effort calculation.
   const scores = crewMembers
     .filter((member) => member?.[role])
-    .map((member) => crewMemberRoleValue(member, skill));
+    .map((member) => crewMemberRoleValue(member, role === "gunner" ? ["Eingebettete", "Energiewaffen"] : skill));
   return scores.length ? combineValues(scores) : 0;
 }
 
@@ -140,16 +134,15 @@ export function shipPilotEvasionTotal(pilots = []) {
 }
 
 /**
- * Structural damage reduces both attack and defence by the lost share of the
- * ship's mass, rounded to a whole number. One kBEP that reaches the hull
- * destroys one tonne, so this is also 100 divided by the ship's mass in
- * kilograms for each BEP of damage.
+ * Structural damage imposes a penalty of 20 when damage equals the ship's
+ * tonnage, scaling linearly and rounding to a whole number. One kBEP that
+ * reaches the hull destroys one tonne.
  */
 export function shipDamagePenalty(ship) {
   const damage = Math.max(0, number(ship?.system?.damage));
   const tonnage = Math.max(0, number(calculateShipSpecification(ship?.system?.design).tonnage));
   if (tonnage === 0) return 0;
-  return Math.round(damage * 100 / tonnage + Number.EPSILON);
+  return Math.round(damage * 20 / tonnage + Number.EPSILON);
 }
 
 /**
@@ -260,6 +253,25 @@ export function rechargeShields(ship) {
     updateData: transfer > 0 ? {
       "system.shields.value": shieldValue + transfer,
       "system.energy.value": energyValue - energySpent,
+    } : {},
+  };
+}
+
+/** Transfer charge in either direction, subject to both storage capacities. */
+export function setShieldCharge(ship, requestedBep) {
+  const specification = calculateShipSpecification(ship?.system?.design);
+  const shields = Math.max(0, number(ship?.system?.shields?.value));
+  const battery = Math.max(0, number(ship?.system?.energy?.value));
+  const shieldMax = Math.max(0, number(specification.shieldCapacityBep));
+  const batteryMax = Math.max(0, number(specification.batteryCapacityKws));
+  const requested = Math.min(shieldMax, Math.max(0, number(requestedBep)));
+  const delta = Math.max(-Math.min(shields, Math.max(0, batteryMax - battery) * SHIELD_BEP_PER_KWS),
+    Math.min(requested - shields, battery * SHIELD_BEP_PER_KWS));
+  return {
+    transfer: delta,
+    updateData: delta ? {
+      "system.shields.value": shields + delta,
+      "system.energy.value": battery - delta / SHIELD_BEP_PER_KWS,
     } : {},
   };
 }

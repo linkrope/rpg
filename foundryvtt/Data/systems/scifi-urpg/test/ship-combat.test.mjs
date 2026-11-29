@@ -6,12 +6,14 @@ import {
   convertDilithium,
   generateReactorEnergy,
   rechargeShields,
+  setShieldCharge,
   resolveShipAttack,
   shipFiringDamageMultiplier,
   shipFiringDimension,
   shipFiringProfile,
   shipFiringSeconds,
   shipDamagePenalty,
+  shipGunneryTotal,
   shipWeaponShotOutput,
   shipWeaponOutput,
   shipRangePenalty,
@@ -26,6 +28,11 @@ const crewActor = ({ gunnery = 0, piloting = 0, damage = 0 } = {}) => ({
 });
 const ship = (system) => ({ type: "ship", system });
 
+test("gunner skill combines Eingebettete and Energiewaffen", () => {
+  const actor = { system: { skills: { Eingebettete: { value: 10 }, Energiewaffen: { value: 10 } } } };
+  assert.equal(shipGunneryTotal([actor]), 15);
+});
+
 test("ship range uses five kilometres as the neutral distance", () => {
   assert.equal(shipRangePenalty({}, 5_000), 0);
   assert.equal(shipRangePenalty({}, 10_000), -6);
@@ -33,14 +40,16 @@ test("ship range uses five kilometres as the neutral distance", () => {
   assert.equal(shipRangePenalty({ rangeModifier: 3 }, 10_000), -3);
 });
 
-test("ship structural damage penalty is the lost percentage of ship mass", () => {
-  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 100 }, damage: 20 })), 20);
-  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 200 }, damage: 20 })), 10);
-  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 60 }, damage: 8.6 })), 14);
+test("ship structural damage penalty scales to 20 at full tonnage", () => {
+  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 30 }, damage: 30 })), 20);
+  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 100 }, damage: 20 })), 4);
+  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 200 }, damage: 20 })), 2);
+  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 60 }, damage: 8.6 })), 3);
+  assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 30 }, damage: 0 })), 0);
   assert.equal(shipDamagePenalty(ship({ design: { tonnageOverride: 0 }, damage: 20 })), 0);
 });
 
-test("ship weapon output is derived from gun mass and shared among weapon entries", () => {
+test("ship weapon output is derived from gun mass regardless of legacy items", () => {
   const vessel = {
     ...ship({ design: { gunMassOverride: 2.5 } }),
     items: [
@@ -49,8 +58,8 @@ test("ship weapon output is derived from gun mass and shared among weapon entrie
     ],
   };
 
-  // 2.5 t yields 10 kBEP/s and 10 MWs in total; neither item supplies stats.
-  assert.deepEqual(shipWeaponOutput(vessel), { damage: 5_000, energy: 5_000 });
+  // 2.5 t yields 10 kBEP/s and 10 MWs; legacy items do not divide the output.
+  assert.deepEqual(shipWeaponOutput(vessel), { damage: 10_000, energy: 10_000 });
 });
 
 test("a firing profile factors derived ship weapon damage and energy without changing the weapon", () => {
@@ -70,7 +79,7 @@ test("firing controls use five-dimension steps for seconds, damage, and integer 
   const vessel = ship({ design: { gunMassOverride: 2.5 } });
 
   assert.equal(shipFiringDimension(7), 5);
-  assert.equal(shipFiringDimension(-53), -50);
+  assert.equal(shipFiringDimension(-53), 0);
   assert.equal(shipFiringSeconds(15), 8);
   assert.ok(Math.abs(shipFiringDamageMultiplier(15) - 4.096) < 1e-12);
   assert.deepEqual(shipFiringProfile(vessel, { timeDimension: 5, energyMws: null }), {
@@ -82,14 +91,24 @@ test("firing controls use five-dimension steps for seconds, damage, and integer 
     energyFactor: 2,
   });
   assert.deepEqual(shipFiringProfile(vessel, { timeDimension: -5, energyMws: 2 }), {
-    timeDimension: -5,
-    seconds: 0.5,
-    maximumEnergyMws: 5,
+    timeDimension: 0,
+    seconds: 1,
+    maximumEnergyMws: 10,
     energyMws: 2,
-    damageFactor: 0.25,
+    damageFactor: 0.2,
     energyFactor: 0.2,
   });
   assert.equal(shipFiringProfile(vessel, { timeDimension: 5, energyMws: 0 }).damageFactor, 0);
+});
+
+test("energy percentages work for small weapon outputs", () => {
+  const vessel = ship({ design: { gunMassOverride: 0.025 } });
+  const full = shipFiringProfile(vessel, { energyPercent: 100 });
+  const low = shipFiringProfile(vessel, { energyPercent: 5 });
+  assert.equal(full.energyMws, 0.1);
+  assert.equal(low.energyMws, 0.005);
+  assert.equal(low.damageFactor, 0.05);
+  assert.equal(shipFiringProfile(vessel, { energyPercent: 0 }).energyMws, 0);
 });
 
 test("ship attacks use firing-profile factors for damage and battery cost", () => {
@@ -124,7 +143,7 @@ test("ship attacks apply the firing-time bonus independently of an attack modifi
 
   assert.equal(outcome.bonus, 2);
   assert.equal(outcome.timeBonus, 5);
-  assert.equal(outcome.result, 8);
+  assert.equal(outcome.result, 13);
 });
 
 test("ship attacks combine gunners, drain shields, then apply fixed hull armour", () => {
@@ -137,8 +156,8 @@ test("ship attacks combine gunners, drain shields, then apply fixed hull armour"
     roll: { plus: 0, minus: 0, total: 0 },
   });
 
-  // Two equal skills use the system's five-step addition rule: 10 ⊕ 10 = 15.
-  assert.equal(outcome.gunnery, 15);
+  // Each gunner combines 10 and 0 to 12; two gunners combine to 17.
+  assert.equal(outcome.gunnery, 17);
   assert.equal(outcome.rawDamage, 4_000);
   assert.equal(outcome.shieldDamage, 2_000);
   assert.equal(outcome.hullArmor, 240);
@@ -177,8 +196,8 @@ test("repeated generic crew members combine their gunnery contributions", () => 
     roll: { plus: 0, minus: 0, total: 0 },
   });
 
-  assert.equal(outcome.gunnery, 10);
-  assert.equal(outcome.result, 10);
+  assert.equal(outcome.gunnery, 15);
+  assert.equal(outcome.result, 15);
   assert.equal(outcome.hit, true);
 });
 
@@ -198,18 +217,18 @@ test("crew rows apply injury and multitasking before combining role skills", () 
     roll: { plus: 0, minus: 0, total: 0 },
   });
 
-  // (12 − 5 multitasking − 2 damage) ⊕ itself = 5 ⊕ 5 = 10.
-  assert.equal(outcome.gunnery, 10);
+  // (13 − 5 multitasking − 2 damage) ⊕ itself = 6 ⊕ 6 = 11.
+  assert.equal(outcome.gunnery, 11);
   // The defending pilot is not multitasking: 10 − 2 damage = 8.
   assert.equal(outcome.evasion, 8);
-  assert.equal(outcome.result, 2);
+  assert.equal(outcome.result, 3);
   assert.equal(outcome.hit, true);
   assert.equal(outcome.rawDamage, 3);
 });
 
 test("ship damage reduces gunnery and evasion after crew skills are combined", () => {
-  const attacker = ship({ damage: 1.5, design: { tonnageOverride: 100, gunMassOverride: 0.00075 } });
-  const target = ship({ damage: 2.25, design: { tonnageOverride: 100 }, shields: { value: 0 } });
+  const attacker = ship({ damage: 7.5, design: { tonnageOverride: 100, gunMassOverride: 0.00075 } });
+  const target = ship({ damage: 11.25, design: { tonnageOverride: 100 }, shields: { value: 0 } });
   const outcome = resolveShipAttack({
     attacker, target,
     weapon: { system: { bep: 3, rangeModifier: 0 } },
@@ -219,13 +238,13 @@ test("ship damage reduces gunnery and evasion after crew skills are combined", (
     roll: { plus: 0, minus: 0, total: 0 },
   });
 
-  assert.equal(outcome.gunneryBeforeDamage, 10);
+  assert.equal(outcome.gunneryBeforeDamage, 12);
   assert.equal(outcome.attackerDamage, 2);
-  assert.equal(outcome.gunnery, 8);
+  assert.equal(outcome.gunnery, 10);
   assert.equal(outcome.evasionBeforeDamage, 8);
   assert.equal(outcome.defenderDamage, 2);
   assert.equal(outcome.evasion, 6);
-  assert.equal(outcome.result, 2);
+  assert.equal(outcome.result, 4);
 });
 
 test("a ship with no assigned pilot has zero evasion", () => {
@@ -240,7 +259,7 @@ test("a ship with no assigned pilot has zero evasion", () => {
   });
 
   assert.equal(outcome.evasion, 0);
-  assert.equal(outcome.result, 4);
+  assert.equal(outcome.result, 7);
   assert.equal(outcome.hit, true);
 });
 
@@ -257,8 +276,8 @@ test("ship weapons spend energy for every shot and no longer add Accuracy", () =
     roll: { plus: 0, minus: 0, total: 0 },
   });
 
-  assert.equal(outcome.result, 0);
-  assert.equal(outcome.hit, false);
+  assert.equal(outcome.result, 5);
+  assert.equal(outcome.hit, true);
   assert.equal(outcome.energyCost, 25);
   assert.deepEqual(outcome.attackerUpdateData, { "system.energy.value": 75 });
 });
@@ -270,6 +289,15 @@ test("recharging shields costs 10 MWs per kBEP", () => {
   }));
   assert.equal(result.transfer, 1_000);
   assert.deepEqual(result.updateData, { "system.shields.value": 4_000, "system.energy.value": 0 });
+});
+
+test("shield slider transfers charge in either direction within capacity", () => {
+  const vessel = ship({ design: { shieldMassOverride: 1, batteryMassOverride: 1 }, shields: { value: 3_000 }, energy: { value: 10_000 } });
+  assert.deepEqual(setShieldCharge(vessel, 3_500).updateData, { "system.shields.value": 3_500, "system.energy.value": 5_000 });
+  assert.deepEqual(setShieldCharge(vessel, 20_000).updateData, { "system.shields.value": 4_000, "system.energy.value": 0 });
+  assert.deepEqual(setShieldCharge(vessel, 2_500).updateData, { "system.shields.value": 2_500, "system.energy.value": 15_000 });
+  const fullBattery = ship({ design: { shieldMassOverride: 1, batteryMassOverride: 1 }, shields: { value: 3_000 }, energy: { value: 360_000_000 } });
+  assert.deepEqual(setShieldCharge(fullBattery, 0).updateData, {});
 });
 
 test("coasting is free while acceleration and braking consume energy", () => {

@@ -27,13 +27,11 @@ Rules reference: https://irisiflimsi.github.io/rpg-rules/scifi.xml
   design for their saved Mk; existing design data is never rewritten. There is
   no Legacy mode. Ships have all-direction energy shields, fixed hull armour,
   accumulated structural damage in tonnes, shown as the primary token bar in
-  shades of red from zero to the design's full tonnage, named ship-weapon entries,
-  and selected gunners.
-  Weapon damage and energy are derived from the ship's gun-mass allocation;
-  entries share that output equally and only carry identity and range data.
-  Each weapon fires separately. Gunnery uses `Eingebettete` and
+  shades of red from zero to the design's full tonnage, and selected gunners.
+  Weapon damage and energy are derived from the ship's gun-mass allocation.
+  Gunnery combines `Eingebettete` and `Energiewaffen` using five-step addition and
   combines multiple gunners with the normal five-step addition rule. Ship
-  range has no modifier at 1 km, then receives −6 per doubling. A hit drains
+  range has no modifier up to 5 km, then receives −6 per doubling. A hit drains
   the unified shield charge before fixed hull armour, then adds structural
   damage at one tonne per kBEP; it never applies normal equipment Loss. Tokens may be moved freely; only the sheet's acceleration
   and braking control spends battery energy.

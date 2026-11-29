@@ -145,7 +145,7 @@ test("Done saves a staged design without submitting an unchanged form again", as
   assert.equal(updates.length, 2);
 });
 
-test("changing Mk refreshes the staged Length and Tonnage, and added weapons use those calculated values", async () => {
+test("changing Mk refreshes the staged Length and Tonnage", async () => {
   const { SciFiShipSheet } = await import(`../module/sheets/ship-sheet.mjs?test=${Date.now()}`);
   const values = {};
   let created;
@@ -161,12 +161,20 @@ test("changing Mk refreshes the staged Length and Tonnage, and added weapons use
   assert.equal(values["[data-field='design-length']"], 60);
   assert.equal(values["[data-field='design-tonnage-override']"], 15);
 
-  await sheet._onAddWeapon({ preventDefault: () => {} });
-  assert.deepEqual(created, [{
-    type: "shipWeapon", name: "Ship Weapon", img: "icons/weapons/artillery/missile.webp",
-    flags: { "scifi-urpg": { shipUnitsVersion: 5 } },
-      system: {},
-  }]);
+
+});
+
+test("ship design statistics preview staged changes while typing", async () => {
+  const { SciFiShipSheet } = await import(`../module/sheets/ship-sheet.mjs?live-design-test=${Date.now()}`);
+  const displayed = {};
+  const sheet = Object.create(SciFiShipSheet.prototype);
+  sheet.actor = { system: { design: { baseMark: "II", length: 60 } } };
+  sheet.element = { find: (selector) => ({ text: (value) => { displayed[selector] = value; } }) };
+  sheet._onPendingDesignLengthChange({ type: "input", currentTarget: { value: "75" } });
+  assert.equal(displayed["[data-specification='length']"], "75 m");
+  assert.equal(displayed["[data-specification='tonnage']"], "30 t");
+  sheet._onPendingComponentMassChange({ currentTarget: { value: "2", dataset: { designOverride: "gunMassOverride" } } });
+  assert.equal(displayed["[data-specification='gunRate']"], "8 kBEP/s");
 });
 
 test("entering a numeric ship field selects its existing value", async () => {
@@ -179,7 +187,7 @@ test("entering a numeric ship field selects its existing value", async () => {
   assert.equal(selected, true);
 });
 
-test("ship firing sliders persist a five-step time dimension and whole-MWs energy", async () => {
+test("ship firing sliders persist five-step time and percentage settings", async () => {
   globalThis.ActorSheet = class {};
   const { SciFiShipSheet } = await import(`../module/sheets/ship-sheet.mjs?firing-slider-test=${Date.now()}`);
   const updates = [];
@@ -195,17 +203,17 @@ test("ship firing sliders persist a five-step time dimension and whole-MWs energ
 
   await sheet._onAttackTimeDimensionChange({ currentTarget: { value: "7" } });
   sheet.actor.system.firing.timeDimension = 5;
-  await sheet._onAttackEnergyChange({ currentTarget: { value: "13.8" } });
-  sheet.actor.system.firing.energyMws = 13;
+  await sheet._onAttackEnergyChange({ currentTarget: { value: "65" } });
+  sheet.actor.system.firing.energyPercent = 65;
   await sheet._onAttackTimeNudge({ preventDefault: () => {}, currentTarget: { dataset: { delta: "5" } } });
   sheet.actor.system.firing.timeDimension = 10;
-  await sheet._onAttackEnergyNudge({ preventDefault: () => {}, currentTarget: { dataset: { delta: "-1" } } });
+  await sheet._onAttackEnergyNudge({ preventDefault: () => {}, currentTarget: { dataset: { delta: "-5" } } });
 
   assert.deepEqual(updates, [
-    { "system.firing.timeDimension": 5, "system.firing.energyMws": 20 },
-    { "system.firing.energyMws": 13 },
-    { "system.firing.timeDimension": 10, "system.firing.energyMws": 40 },
-    { "system.firing.energyMws": 12 },
+    { "system.firing.timeDimension": 5, "system.firing.energyPercent": 100 },
+    { "system.firing.energyPercent": 65 },
+    { "system.firing.timeDimension": 10, "system.firing.energyPercent": 100 },
+    { "system.firing.energyPercent": 60 },
   ]);
 });
 
@@ -262,7 +270,7 @@ test("crew skill rolls subtract and show the rounded ship damage penalty", async
       name: "Odyssey",
       hasPlayerOwner: true,
       system: {
-        damage: 1.5,
+        damage: 7.5,
         design: { tonnageOverride: 100 },
         crew: { members: [
           { actorId: "gunner-1", pilot: false, gunner: true },
@@ -278,9 +286,9 @@ test("crew skill rolls subtract and show the rounded ship damage penalty", async
     });
 
     assert.equal(messages.length, 1);
-    assert.match(messages[0].content, /<h3>Eingebettete<\/h3>/);
-    assert.match(messages[0].content, /15 \(Eingebettete\) − 2 \(damage\) \+ \(0 - 0\) \(n5\)/);
-    assert.match(messages[0].content, /<div class="roll-result">13<\/div>/);
+    assert.match(messages[0].content, /<h3>Eingebettete \+ Energiewaffen<\/h3>/);
+    assert.match(messages[0].content, /17 \(Eingebettete \+ Energiewaffen\) − 2 \(damage\) \+ \(0 - 0\) \(n5\)/);
+    assert.match(messages[0].content, /<div class="roll-result">15<\/div>/);
   } finally {
     Math.random = originalRandom;
   }
@@ -322,9 +330,9 @@ test("a GM's NPC crew roll shows players the result but not the crew skill", asy
     });
 
     assert.equal(messages.length, 2);
-    assert.doesNotMatch(messages[0].content, /roll-formula|10 \+ \(0 - 0\) \(n5\)/);
-    assert.match(messages[0].content, /<div class="roll-result">10<\/div>/);
-    assert.match(messages[1].content, /10 \+ \(0 - 0\) \(n5\)/);
+    assert.doesNotMatch(messages[0].content, /roll-formula|12 \+ \(0 - 0\) \(n5\)/);
+    assert.match(messages[0].content, /<div class="roll-result">12<\/div>/);
+    assert.match(messages[1].content, /12 \+ \(0 - 0\) \(n5\)/);
     assert.deepEqual(messages[1].whisper, ["gm"]);
   } finally {
     Math.random = originalRandom;
@@ -363,10 +371,10 @@ test("a GM's NPC ship attack shows players the outcome but not the attack formul
   });
 
   assert.equal(messages.length, 2);
-  assert.doesNotMatch(messages[0].content, /roll-formula|12 \(Eingebettete\)|4 \(Raumfahrzeuge\)|\(3 - 1\) \(n5\)/);
+  assert.doesNotMatch(messages[0].content, /roll-formula|12 \(Eingebettete \+ Energiewaffen\)|4 \(Raumfahrzeuge\)|\(3 - 1\) \(n5\)/);
   assert.match(messages[0].content, /<div class="roll-result">10\.0<\/div>/);
   assert.doesNotMatch(messages[0].content, /Miss: no damage/);
-  assert.match(messages[1].content, /12 \(Eingebettete\).*\+ 2 \(Modifier\).*4 \(Raumfahrzeuge\).*\(3 - 1\) \(n5\)/s);
+  assert.match(messages[1].content, /12 \(Eingebettete \+ Energiewaffen\).*\+ 2 \(Modifier\).*4 \(Raumfahrzeuge\).*\(3 - 1\) \(n5\)/s);
   assert.match(messages[1].content, /− 20\.7 \(range 11\.0 km\)/);
   assert.deepEqual(messages[1].whisper, ["gm"]);
 });
@@ -485,5 +493,5 @@ test("ship attack formulas show non-zero structural-damage penalties", async () 
     hit: false,
   });
 
-  assert.match(messages[0].content, /12 \(Eingebettete\) − 2 \(damage\).*− 8 \(Raumfahrzeuge\) \+ 2 \(damage\)/s);
+  assert.match(messages[0].content, /12 \(Eingebettete \+ Energiewaffen\) − 2 \(damage\).*− 8 \(Raumfahrzeuge\) \+ 2 \(damage\)/s);
 });

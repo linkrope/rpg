@@ -16,6 +16,7 @@ export class ShipDataModel extends foundry.abstract.TypeDataModel {
     if (source.firing === undefined && source.mark !== undefined) {
       source.firing = { timeDimension: 0, energyMws: null };
     }
+    if (source.firing?.timeDimension < 0) source.firing.timeDimension = 0;
     return super.migrateData(source);
   }
 
@@ -66,10 +67,11 @@ export class ShipDataModel extends foundry.abstract.TypeDataModel {
         selected: new fields.StringField({ required: true, nullable: false, initial: "" }),
       }),
       firing: new fields.SchemaField({
-        timeDimension: new fields.NumberField({ initial: 0, min: -50, max: 50, step: 5, required: true }),
+        timeDimension: new fields.NumberField({ initial: 0, min: 0, max: 50, step: 5, required: true }),
         // Null means an unmigrated ship uses its normal full-energy profile;
         // zero remains a valid explicit throttle selection.
         energyMws: new fields.NumberField({ initial: null, min: 0, integer: true, nullable: true, required: false }),
+        energyPercent: new fields.NumberField({ initial: null, min: 0, max: 100, step: 5, nullable: true, required: false }),
       }),
       notes: new fields.StringField({ required: false, nullable: false, blank: true, initial: "" }),
     };

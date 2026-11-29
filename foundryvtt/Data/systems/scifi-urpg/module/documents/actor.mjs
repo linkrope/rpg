@@ -1,5 +1,4 @@
 import { calculateShipSpecification, standardShipDesign } from "../rules/ship-design.mjs";
-import { starterShipWeaponSource } from "../constants.mjs";
 
 export class SciFiActor extends Actor {
   async toggleStatusEffect(statusId, options = {}) {
@@ -25,10 +24,6 @@ export class SciFiActor extends Actor {
         "system.shields.value": specification.shieldCapacityBep,
         "system.energy.value": specification.batteryCapacityKws,
       });
-      const items = Array.isArray(data.items) ? data.items : (this._source.items ?? []);
-      if (!items.some((item) => item.type === "shipWeapon")) {
-        this.updateSource({ items: [...items, starterShipWeaponSource()] });
-      }
       this.updateSource({
         "prototypeToken.actorLink": true,
         "prototypeToken.bar1.attribute": "damageBar",

@@ -39,11 +39,11 @@ test("ship damage input rounds to one fractional digit", async () => {
   const context = await sheet.getData();
 
   assert.equal(context.damageInput, "1.3");
-  assert.equal(context.damagePenaltyDisplay, "31");
+  assert.equal(context.damagePenaltyDisplay, "6");
   assert.equal(context.hasDamagePenalty, true);
 });
 
-test("ship firing time displays powers below one second as fractions", async () => {
+test("saved firing times below one second display the minimum", async () => {
   globalThis.ActorSheet = class { async getData() { return {}; } };
   globalThis.game = { actors: new Map() };
   const { SciFiShipSheet } = await import(`../module/sheets/ship-sheet.mjs?firing-time-display-test=${Date.now()}`);
@@ -59,8 +59,8 @@ test("ship firing time displays powers below one second as fractions", async () 
 
   const context = await sheet.getData();
 
-  assert.equal(context.attack.seconds, "1/2");
-  assert.equal(context.attack.timeBonus, "-5");
+  assert.equal(context.attack.seconds, "1");
+  assert.equal(context.attack.timeBonus, "+0");
 });
 
 test("ship firing controls display the selected shot damage", async () => {
@@ -74,12 +74,13 @@ test("ship firing controls display the selected shot damage", async () => {
       design: { gunMassOverride: 0.25 },
       crew: { members: [] }, weapon: {}, movement: { velocityX: 0, velocityY: 0 },
     },
-    items: [{ id: "weapon-1", type: "shipWeapon", name: "Railgun", system: { rangeModifier: 0 } }],
+    items: [],
   };
 
   const context = await sheet.getData();
 
   assert.equal(context.attack.damage, "1.6");
+  assert.equal(context.attack.hasWeapon, true);
 });
 
 test("clearing ship damage resets it to zero", async () => {
@@ -93,4 +94,17 @@ test("clearing ship damage resets it to zero", async () => {
   await sheet._updateObject({}, { "system.damage": "-" });
 
   assert.deepEqual(updateData, { "system.damage": 0 });
+});
+
+test("editing and clearing the damage penalty updates structural damage", async () => {
+  globalThis.ActorSheet = class {};
+  const { SciFiShipSheet } = await import(`../module/sheets/ship-sheet.mjs?penalty-edit-test=${Date.now()}`);
+  const updates = [];
+  const sheet = Object.create(SciFiShipSheet.prototype);
+  sheet.actor = { system: { design: { tonnageOverride: 30 } }, update: async (value) => updates.push(value) };
+  await sheet._onDamagePenaltyChange({ currentTarget: { value: "10" }, stopPropagation() {} });
+  await sheet._onDamagePenaltyChange({ currentTarget: { value: "20" }, stopPropagation() {} });
+  await sheet._onDamagePenaltyChange({ currentTarget: { value: "-10" }, stopPropagation() {} });
+  await sheet._onDamagePenaltyChange({ currentTarget: { value: "" }, stopPropagation() {} });
+  assert.deepEqual(updates, [{ "system.damage": 15 }, { "system.damage": 30 }, { "system.damage": 0 }, { "system.damage": 0 }]);
 });
