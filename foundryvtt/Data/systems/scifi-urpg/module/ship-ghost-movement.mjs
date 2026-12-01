@@ -1,8 +1,6 @@
-// PROTOTYPE: launched from the Movement tab for the selected ship token.
 // Stores metres/second; y increases down the Foundry canvas. Dragging is continuous.
-// The displayed energy cost is illustrative and is NOT deducted.
-import { shipFiringSeconds } from "../module/rules/ship-combat.mjs";
-import { shipSceneScale, shipCoastDestination, shipVelocityForDestination } from "../module/rules/ship-movement-units.mjs";
+import { shipFiringSeconds } from "./rules/ship-combat.mjs";
+import { shipSceneScale, shipCoastDestination, shipMovementEnergy } from "./rules/ship-movement-units.mjs";
 
 export function startShipGhostPrototype(actor, { onChange = () => {}, onEnd = () => {} } = {}) {
 const ship = canvas.tokens.controlled[0];
@@ -49,18 +47,27 @@ const actorUpdateGuard = Hooks.on("updateActor", (updatedActor, changes) => {
   if (changes.system?.firing?.timeDimension !== undefined || changes["system.firing.timeDimension"] !== undefined) {
     setDuration(shipFiringSeconds(updatedActor.system.firing?.timeDimension));
   }
+  if (changes.system?.energy?.value !== undefined || changes["system.energy.value"] !== undefined ||
+      changes.system?.mass !== undefined || changes["system.mass"] !== undefined ||
+      changes.system?.design !== undefined || changes["system.design"] !== undefined) refresh();
 });
 
 const ghost = new PIXI.Container();
 const sprite = new PIXI.Sprite(ship.mesh.texture);
-sprite.width = ship.document.width * size;
-sprite.height = ship.document.height * size;
+const tokenWidth = ship.document.width * size;
+const tokenHeight = ship.document.height * size;
+const scaleX = Number(ship.document.texture?.scaleX ?? 1);
+const scaleY = Number(ship.document.texture?.scaleY ?? 1);
+sprite.width = tokenWidth * Math.abs(Number.isFinite(scaleX) ? scaleX : 1);
+sprite.height = tokenHeight * Math.abs(Number.isFinite(scaleY) ? scaleY : 1);
+if (scaleX < 0) sprite.scale.x *= -1;
+if (scaleY < 0) sprite.scale.y *= -1;
 sprite.anchor.set(0.5);
-sprite.position.set(sprite.width / 2, sprite.height / 2);
+sprite.position.set(tokenWidth / 2, tokenHeight / 2);
 sprite.alpha = 0.55;
 ghost.addChild(sprite);
 const outline = new PIXI.Graphics();
-outline.lineStyle(4, 0x44ddff, 1).drawRect(0, 0, sprite.width, sprite.height);
+outline.lineStyle(4, 0x44ddff, 1).drawRect(0, 0, tokenWidth, tokenHeight);
 ghost.addChild(outline);
 ghost.position.set(target.x, target.y);
 ghost.eventMode = "static";
@@ -68,14 +75,14 @@ ghost.cursor = "grab";
 stage.addChild(ghost);
 
 function refresh() {
-  const dx = (target.x - coast.x) / size;
-  const dy = (target.y - coast.y) / size;
-  const mass = Math.max(0, Number(ship.actor.system.mass) || 0);
-  const cost = Math.ceil((Math.abs(dx) + Math.abs(dy)) * mass);
-  const next = shipVelocityForDestination({ start, target, pixelsPerGrid: size, metresPerGrid: scale.metresPerGrid, seconds });
-  onChange({ ...next, energyKws: cost });
+  const next = movement();
+  onChange({ ...next, affordable: next.energyKws <= Math.max(0, Number(ship.actor.system.energy?.value) || 0) });
   sprite.angle = predictedRotation();
   ghost.position.set(target.x, target.y);
+}
+function movement() {
+  if (target.x === coast.x && target.y === coast.y) return { ...velocity, energyKws: 0 };
+  return shipMovementEnergy({ start, target, velocity, pixelsPerGrid: size, metresPerGrid: scale.metresPerGrid, seconds, massTonnes: ship.actor.system.mass });
 }
 function predictedRotation() {
   const dx = target.x - start.x;
@@ -156,13 +163,21 @@ async function confirm() {
     cleanup();
     return;
   }
+  const next = movement();
+  const battery = Math.max(0, Number(ship.actor.system.energy?.value) || 0);
+  if (next.energyKws > battery) {
+    ui.notifications.warn("Insufficient battery energy for this movement.");
+    refresh();
+    return;
+  }
   committing = true;
-  const next = target.x === coast.x && target.y === coast.y ? velocity
-    : shipVelocityForDestination({ start, target, pixelsPerGrid: size, metresPerGrid: scale.metresPerGrid, seconds });
   try {
     await ship.document.update({ x: target.x, y: target.y, rotation: predictedRotation() }, { scifiShipGhostCommit: true });
-    if (next.x !== velocity.x || next.y !== velocity.y) {
-      await ship.actor.update({ "system.movement.velocityX": next.x, "system.movement.velocityY": next.y });
+    try {
+      await ship.actor.update({ "system.movement.velocityX": next.x, "system.movement.velocityY": next.y, "system.energy.value": battery - next.energyKws });
+    } catch (error) {
+      await ship.document.update({ x: start.x, y: start.y, rotation: initialRotation }, { scifiShipGhostCommit: true });
+      throw error;
     }
     cleanup();
   } catch (error) {

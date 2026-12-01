@@ -15,11 +15,11 @@ import {
 import { calculateShipSpecification, SHIP_PROFILES, standardShipDesign } from "../rules/ship-design.mjs";
 import { n5Formula, rollN5 } from "../rules/dice.mjs";
 import { bepToKBep, kBepToBep, kwsToMws, mwsToKws } from "../rules/ship-units.mjs";
-import { startShipGhostPrototype } from "../../prototypes/ship-ghost-movement.mjs";
+import { startShipGhostPrototype } from "../ship-ghost-movement.mjs";
 import { shipSceneScale } from "../rules/ship-movement-units.mjs";
 
 const CREW_SKILL_ROLLS = {
-  gunner: { skill: "Eingebettete + Energiewaffen", roleName: "gunner" },
+  gunner: { skill: "Eingebettete ⊕ Energiewaffen", roleName: "gunner" },
   pilot: { skill: "Raumfahrzeuge", roleName: "pilot" },
 };
 
@@ -190,7 +190,7 @@ export async function postShipAttackMessage(actor, outcome, { updateRequest = nu
   const gunneryBeforeDamage = outcome.gunneryBeforeDamage ?? outcome.gunnery;
   const evasionBeforeDamage = outcome.evasionBeforeDamage ?? outcome.evasion;
   const formula = [
-    `${gunneryBeforeDamage} (Eingebettete + Energiewaffen)`,
+    `${gunneryBeforeDamage} (Eingebettete ⊕ Energiewaffen)`,
     outcome.attackerDamage ? `− ${displayShipNumber(outcome.attackerDamage, 0)} (damage)` : null,
     outcome.bonus ? `${outcome.bonus >= 0 ? "+" : "−"} ${Math.abs(outcome.bonus)} (Modifier)` : null,
     outcome.timeBonus ? `${outcome.timeBonus >= 0 ? "+" : "−"} ${Math.abs(outcome.timeBonus)} (duration)` : null,
@@ -210,7 +210,7 @@ export async function postShipAttackMessage(actor, outcome, { updateRequest = nu
     : "";
   const content = `
     <div class="scifi-urpg-chat-card attack-card">
-      <h3>Eingebettete + Energiewaffen</h3>
+      <h3>Eingebettete ⊕ Energiewaffen</h3>
       <p>${actorNameElement(actor)} attacks ${actorNameElement(outcome.target)} with ${weaponName}</p>
       <div class="roll-formula">${foundry.utils.escapeHTML(formula)}</div>
       <div class="roll-result">${outcome.result.toFixed(1)}</div>
@@ -219,7 +219,7 @@ export async function postShipAttackMessage(actor, outcome, { updateRequest = nu
     </div>`;
   const publicContent = `
     <div class="scifi-urpg-chat-card attack-card">
-      <h3>Eingebettete + Energiewaffen</h3>
+      <h3>Eingebettete ⊕ Energiewaffen</h3>
       <p>${actorNameElement(actor)} attacks ${actorNameElement(outcome.target)} with ${weaponName}</p>
       <div class="roll-result">${outcome.result.toFixed(1)}</div>
       ${outcome.energyCost ? `<p>${displayShipNumber(kwsToMws(outcome.energyCost))} MWs expended.</p>` : ""}
@@ -365,6 +365,7 @@ export class SciFiShipSheet extends ActorSheet {
     });
     html.find("[data-action='confirm-ship-movement']").on("click", () => this._shipGhostPlan?.confirm());
     html.find("[data-action='cancel-ship-movement']").on("click", () => this._shipGhostPlan?.cancel());
+    html.find("[data-action='reset-ship-movement']").on("click", () => this.actor.update({ "system.movement.velocityX": 0, "system.movement.velocityY": 0 }));
     this._syncShipGhostPlan();
   }
 
@@ -379,8 +380,9 @@ export class SciFiShipSheet extends ActorSheet {
     html?.find("[data-ship-velocity-x]").text(display.x);
     html?.find("[data-ship-velocity-y]").text(display.y);
     html?.find("[data-ship-velocity-unit]").text(`${display.unit}/s`);
-    const energy = this._shipGhostPlan ? this._shipGhostVelocity?.energyKws ?? 0 : 0;
-    html?.find("[data-ship-propulsion-energy]").text(displayShipNumber(energy));
+    const energy = this._shipGhostPlan ? kwsToMws(this._shipGhostVelocity?.energyKws ?? 0) : 0;
+    html?.find("[data-ship-propulsion-energy]").text(displayShipNumber(energy, 0));
+    html?.find("[data-action='confirm-ship-movement']").prop("disabled", this._shipGhostVelocity?.affordable === false);
   }
 
   async close(options) {

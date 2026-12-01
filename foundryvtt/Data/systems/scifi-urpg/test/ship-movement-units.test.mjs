@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shipSceneScale, shipVelocityForDestination, shipCoastDestination } from "../module/rules/ship-movement-units.mjs";
+import { shipSceneScale, shipVelocityForDestination, shipCoastDestination, shipMovementEnergy } from "../module/rules/ship-movement-units.mjs";
+
+test("30 tonnes accelerating from rest one kilometre on each axis in one second spends 120000 MWs", () => {
+  const result = shipMovementEnergy({ start: { x: 0, y: 0 }, target: { x: 100, y: 100 }, velocity: { x: 0, y: 0 }, pixelsPerGrid: 100, metresPerGrid: 1000, seconds: 1, massTonnes: 30 });
+  assert.deepEqual(result, { x: 2000, y: 2000, energyKws: 120_000_000 });
+});
+
+test("reversing direction spends energy on braking and acceleration", () => {
+  const result = shipMovementEnergy({ start: { x: 0, y: 0 }, target: { x: 0, y: 0 }, velocity: { x: 100, y: 0 }, pixelsPerGrid: 100, metresPerGrid: 1000, seconds: 1, massTonnes: 30 });
+  assert.equal(result.x, -100);
+  assert.equal(result.energyKws, 300_000);
+});
 
 test("four kilometres in four seconds gives one kilometre per second", () => {
   const scale = shipSceneScale({ grid: { distance: 1, units: "km" } });

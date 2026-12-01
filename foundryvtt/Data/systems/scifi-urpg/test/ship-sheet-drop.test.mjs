@@ -286,8 +286,8 @@ test("crew skill rolls subtract and show the rounded ship damage penalty", async
     });
 
     assert.equal(messages.length, 1);
-    assert.match(messages[0].content, /<h3>Eingebettete \+ Energiewaffen<\/h3>/);
-    assert.match(messages[0].content, /17 \(Eingebettete \+ Energiewaffen\) − 2 \(damage\) \+ \(0 - 0\) \(n5\)/);
+    assert.match(messages[0].content, /<h3>Eingebettete ⊕ Energiewaffen<\/h3>/);
+    assert.match(messages[0].content, /17 \(Eingebettete ⊕ Energiewaffen\) − 2 \(damage\) \+ \(0 - 0\) \(n5\)/);
     assert.match(messages[0].content, /<div class="roll-result">15<\/div>/);
   } finally {
     Math.random = originalRandom;
@@ -371,10 +371,10 @@ test("a GM's NPC ship attack shows players the outcome but not the attack formul
   });
 
   assert.equal(messages.length, 2);
-  assert.doesNotMatch(messages[0].content, /roll-formula|12 \(Eingebettete \+ Energiewaffen\)|4 \(Raumfahrzeuge\)|\(3 - 1\) \(n5\)/);
+  assert.doesNotMatch(messages[0].content, /roll-formula|12 \(Eingebettete ⊕ Energiewaffen\)|4 \(Raumfahrzeuge\)|\(3 - 1\) \(n5\)/);
   assert.match(messages[0].content, /<div class="roll-result">10\.0<\/div>/);
   assert.doesNotMatch(messages[0].content, /Miss: no damage/);
-  assert.match(messages[1].content, /12 \(Eingebettete \+ Energiewaffen\).*\+ 2 \(Modifier\).*4 \(Raumfahrzeuge\).*\(3 - 1\) \(n5\)/s);
+  assert.match(messages[1].content, /12 \(Eingebettete ⊕ Energiewaffen\).*\+ 2 \(Modifier\).*4 \(Raumfahrzeuge\).*\(3 - 1\) \(n5\)/s);
   assert.match(messages[1].content, /− 20\.7 \(range 11\.0 km\)/);
   assert.deepEqual(messages[1].whisper, ["gm"]);
 });
@@ -493,5 +493,5 @@ test("ship attack formulas show non-zero structural-damage penalties", async () 
     hit: false,
   });
 
-  assert.match(messages[0].content, /12 \(Eingebettete \+ Energiewaffen\) − 2 \(damage\).*− 8 \(Raumfahrzeuge\) \+ 2 \(damage\)/s);
+  assert.match(messages[0].content, /12 \(Eingebettete ⊕ Energiewaffen\) − 2 \(damage\).*− 8 \(Raumfahrzeuge\) \+ 2 \(damage\)/s);
 });
