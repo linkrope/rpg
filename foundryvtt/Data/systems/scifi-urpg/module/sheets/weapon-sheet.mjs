@@ -33,6 +33,10 @@ export class SciFiWeaponSheet extends ItemSheet {
     html.find("input[type='text'], input[type='number'], textarea").on("focus", (event) => {
       event.currentTarget.select();
     });
+    html.find("input[name='system.muzzleVelocity']").on("input", (event) => {
+      const input = event.currentTarget;
+      if (input.value.toLowerCase() === "light") input.value = "Light";
+    });
     html.find("[data-action='pick-image']").on("click", this._onPickImage.bind(this));
   }
 

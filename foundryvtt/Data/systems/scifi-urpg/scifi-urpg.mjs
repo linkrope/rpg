@@ -12,7 +12,7 @@ import { rollShipCrewSkill, SciFiShipSheet, shipAttack } from "./module/sheets/s
 import { SciFiShipWeaponSheet } from "./module/sheets/ship-weapon-sheet.mjs";
 import { n5Formula, rollN5, rollP5 } from "./module/rules/dice.mjs";
 import { combineValues } from "./module/rules/five-addition.mjs";
-import { skillRollFormula } from "./module/rules/skills.mjs";
+import { skillContribution, skillRollFormula } from "./module/rules/skills.mjs";
 import { DEFAULT_AIM_ZONES, formatAttackResult, isMeleeAttack, isUnarmedWeapon, resolveAttack, weaponForActor } from "./module/rules/combat.mjs";
 import { buildAttackCard } from "./module/rules/roll-card.mjs";
 import { distanceForSceneRange, distanceToTarget, sceneRangeUnit } from "./module/rules/distance.mjs";
@@ -418,6 +418,8 @@ async function attack({ actorId, bonus = 0, aimZones = DEFAULT_AIM_ZONES } = {})
     skillKey,
     bonus,
     distance,
+    distanceInMetres,
+    targetCombatant: targetToken.document?.combatant,
     aimZones
   });
   outcome.distanceUnit = sceneRangeUnit();
@@ -787,23 +789,6 @@ function rollParticipants(actor) {
   }
 
   return Array.from(actorsById.values());
-}
-
-function skillContribution(actor, skillKey) {
-  const skill = actor.system.skills?.[skillKey];
-  if (!skill) return null;
-
-  const value = numberOrZero(skill.value);
-  const damage = Math.max(0, numberOrZero(actor.system.health?.damage));
-
-  return {
-    actorId: actor.id,
-    actorName: actor.name,
-    key: skillKey,
-    value,
-    damage,
-    adjustedValue: value - damage
-  };
 }
 
 function rollSources(selected) {

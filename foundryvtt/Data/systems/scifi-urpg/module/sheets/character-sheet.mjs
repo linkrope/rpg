@@ -3,7 +3,8 @@ import { SciFiDimensionsApp } from "../apps/dimensions-app.mjs";
 import { n5Formula, rollN5, rollP5 } from "../rules/dice.mjs";
 import { actorNameElement, postRollCard } from "../chat.mjs";
 import { combineValues } from "../rules/five-addition.mjs";
-import { skillRollFormula } from "../rules/skills.mjs";
+import { skillContribution, skillRollFormula } from "../rules/skills.mjs";
+import { UNCONSCIOUS_STATUS_ID } from "../rules/shock.mjs";
 import { DEFAULT_AIM_ZONES, aimPenalty, aimTotalPct, formatAttackResult, isMeleeAttack, isUnarmedWeapon, resolveAttack, UNARMED_WEAPON, weaponForActor } from "../rules/combat.mjs";
 import { buildAttackCard } from "../rules/roll-card.mjs";
 import { distanceForSceneRange, distanceToTarget, sceneRangeUnit } from "../rules/distance.mjs";
@@ -273,7 +274,14 @@ export class SciFiCharacterSheet extends ActorSheet {
     const updateData = foundry.utils.deepClone(formData);
     this._normalizeEmptyNumberFields(updateData);
     this._mergeTalentUpdateData(updateData);
-    return this.actor.update(updateData);
+    const clearedDamage = this.actor.system.health?.damage > 0
+      && Number(updateData["system.health.damage"]) === 0;
+    const updatedActor = await this.actor.update(updateData);
+    if (clearedDamage && this.actor.system.health?.damage === 0
+      && this.actor.statuses?.has(UNCONSCIOUS_STATUS_ID)) {
+      await this.actor.toggleStatusEffect(UNCONSCIOUS_STATUS_ID, { active: false });
+    }
+    return updatedActor;
   }
 
   _normalizeEmptyNumberFields(updateData) {
@@ -396,7 +404,7 @@ export class SciFiCharacterSheet extends ActorSheet {
   async rollSkill(key) {
     const participants = this._getCombinedRollParticipants();
     const selected = participants
-      .map((actor) => this._skillContributionForActor(actor, key))
+      .map((actor) => skillContribution(actor, key))
       .filter(Boolean);
 
     if (!selected.length) return;
@@ -518,6 +526,8 @@ export class SciFiCharacterSheet extends ActorSheet {
       skillKey,
       bonus: numberOrZero(bonus),
       distance,
+      distanceInMetres,
+      targetCombatant: targetToken.document?.combatant,
       aimZones
     });
     outcome.distanceUnit = sceneRangeUnit();
@@ -562,25 +572,8 @@ export class SciFiCharacterSheet extends ActorSheet {
 
   _selectedSkillsForActor(actor) {
     return Array.from(this._selectedSkillKeys)
-      .map((key) => this._skillContributionForActor(actor, key))
+      .map((key) => skillContribution(actor, key))
       .filter(Boolean);
-  }
-
-  _skillContributionForActor(actor, key) {
-    const skill = actor.system.skills?.[key];
-    if (!skill) return null;
-
-    const value = numberOrZero(skill.value);
-    const damage = Math.max(0, numberOrZero(actor.system.health?.damage));
-
-    return {
-      actorId: actor.id,
-      actorName: actor.name,
-      key,
-      value,
-      damage,
-      adjustedValue: value - damage
-    };
   }
 
   _rollSources(selected) {

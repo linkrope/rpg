@@ -6,6 +6,9 @@ import {
   fmtArmor
 } from "../constants.mjs";
 import { rollN5 } from "./dice.mjs";
+import { combineValues } from "./five-addition.mjs";
+import { initiativeSecondsForDimension } from "./dimensions.mjs";
+import { actorSkillCheck } from "./skills.mjs";
 import { buildAttackCard } from "./roll-card.mjs";
 
 export const DEFAULT_AIM_ZONES = ["torso", "legs", "arms", "head"];
@@ -37,6 +40,7 @@ export function weaponForActor(actor) {
       rangeModifier: Number.isFinite(rangeModifier) ? rangeModifier : 0,
       clip: item.system.clip,
       ammo: item.system.ammo || null,
+      muzzleVelocity: item.system.muzzleVelocity,
       itemId: item.id
     };
   }
@@ -50,9 +54,12 @@ export function isUnarmedWeapon(weapon) {
 
 /** A weapon without a clip is used as a melee weapon at close range. */
 export function isMeleeAttack(weapon, distance) {
+  return weapon?.clip == null && isWithinMeleeRange(distance);
+}
+
+function isWithinMeleeRange(distance) {
   const dist = Number(distance);
-  return weapon?.clip == null
-    && Number.isFinite(dist) && dist >= 0 && Number(dist.toFixed(1)) <= 1;
+  return Number.isFinite(dist) && dist >= 0 && Number(dist.toFixed(1)) <= 1;
 }
 
 export function rangePenalty(weapon, distance) {
@@ -105,15 +112,37 @@ export function rollHitZone(aimZones = DEFAULT_AIM_ZONES, random = Math.random) 
   return zones[zones.length - 1];
 }
 
-export function resolveAttack({ attacker, target, skillKey, bonus = 0, distance = 0, aimZones = DEFAULT_AIM_ZONES }) {
+function evadeForAttack(target, weapon, distance, combatant) {
+  const baseEvade = combineValues([actorSkillCheck(target, "Waffenlos").adjustedValue, 0]);
+  if (isWithinMeleeRange(distance)) return { evade: baseEvade, evadePenalty: 0 };
+
+  const velocity = weapon.muzzleVelocity === "Light" ? 299_792_458 : Number(weapon.muzzleVelocity);
+  if (!(velocity > 0) || !Number.isFinite(velocity)) return { evade: 0, evadePenalty: 0 };
+
+  const initiative = actorSkillCheck(target, "Initiative");
+  const rolledSeconds = Number(combatant?.initiative);
+  const damageAtRoll = combatant?.flags?.["scifi-urpg"]?.initiativeDamage ?? initiative.damage;
+  // Tracker times already include the damage present when Initiative was rolled.
+  const initiativeSeconds = rolledSeconds > 0
+    ? rolledSeconds * 2 ** ((initiative.damage - damageAtRoll) / 10)
+    : initiativeSecondsForDimension(initiative.adjustedValue);
+  const evadePenalty = Math.min(baseEvade, initiativeSeconds * velocity / distance);
+  return { evade: baseEvade - evadePenalty, evadePenalty };
+}
+
+export function resolveAttack({
+  attacker, target, skillKey, bonus = 0, distance = 0, distanceInMetres = distance,
+  targetCombatant, aimZones = DEFAULT_AIM_ZONES
+}) {
   const weapon = weaponForActor(attacker);
-  const skillVal = Number(attacker.system.skills?.[skillKey]?.value ?? 0);
-  const damagePen = Math.max(0, Number(attacker.system.health?.damage ?? 0));
+  const { value: skillVal, damage: damagePen, adjustedValue } = actorSkillCheck(attacker, skillKey);
   const range = rangePenaltyParts(weapon, distance);
   const distPen = range.total;
   const aimPen = aimPenalty(aimZones);
+  const targetDamage = Number(target.system.health?.damage ?? 0);
+  const { evade, evadePenalty } = evadeForAttack(target, weapon, distanceInMetres, targetCombatant);
   const n5 = rollN5();
-  const result = skillVal - damagePen + Number(bonus || 0) + n5.total + distPen - aimPen;
+  const result = adjustedValue + Number(bonus || 0) + n5.total + distPen - aimPen - evade;
   const hit = result > 0;
 
   const outcome = {
@@ -129,6 +158,8 @@ export function resolveAttack({ attacker, target, skillKey, bonus = 0, distance 
     rangePen: range.range,
     rangeModifier: range.modifier,
     aimPen,
+    evade,
+    evadePenalty,
     roll: n5,
     result,
     hit,
@@ -138,7 +169,7 @@ export function resolveAttack({ attacker, target, skillKey, bonus = 0, distance 
     armorBefore: 0,
     armorAfter: 0,
     armorLoss: null,
-    newTargetDamage: Number(target.system.health?.damage ?? 0),
+    newTargetDamage: targetDamage,
     updateData: {}
   };
 
@@ -167,8 +198,7 @@ export function resolveAttack({ attacker, target, skillKey, bonus = 0, distance 
     }
   }
 
-  const currentDamage = Number(target.system.health?.damage ?? 0);
-  const newTargetDamage = currentDamage + damage;
+  const newTargetDamage = targetDamage + damage;
   updateData["system.health.damage"] = newTargetDamage;
 
   return {

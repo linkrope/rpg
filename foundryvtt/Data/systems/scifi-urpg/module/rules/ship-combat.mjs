@@ -1,4 +1,5 @@
 import { rollN5 } from "./dice.mjs";
+import { actorSkillCheck } from "./skills.mjs";
 import { combineValues } from "./five-addition.mjs";
 import { BEP_PER_KBEP, KWS_PER_MWS, mwsToKws } from "./ship-units.mjs";
 import { calculateShipSpecification } from "./ship-design.mjs";
@@ -109,11 +110,9 @@ export function shipWeaponEnergyCost(ship, firingProfile = {}) {
 export function crewMemberRoleValue(member, skill) {
   const actor = member?.actor ?? member;
   const skills = Array.isArray(skill) ? skill : [skill];
-  const values = skills.map((name) => number(actor?.system?.skills?.[name]?.value));
-  const skillValue = values.length === 1 ? values[0] : combineValues(values);
-  const damage = Math.max(0, number(actor?.system?.health?.damage));
+  const { adjustedValue } = actorSkillCheck(actor, ...skills);
   const multitaskingPenalty = member?.pilot && member?.gunner ? 5 : 0;
-  return skillValue - multitaskingPenalty - damage;
+  return adjustedValue - multitaskingPenalty;
 }
 
 export function shipCrewRoleTotal(crewMembers = [], role, skill) {

@@ -1,8 +1,28 @@
 import { n5Formula } from "./dice.mjs";
 import { combineValues } from "./five-addition.mjs";
 
-export function skillRollTotal(base, damage, n5) {
-  return (Number(base) || 0) - Math.max(0, Number(damage) || 0) + (Number(n5) || 0);
+/** Resolve a character's skill value before using it in a check. */
+export function actorSkillCheck(actor, ...keys) {
+  const values = keys.map((key) => finiteNumber(actor?.system?.skills?.[key]?.value));
+  const value = values.length === 1 ? values[0] : combineValues(values);
+  const damage = Math.max(0, finiteNumber(actor?.system?.health?.damage));
+  return { value, damage, adjustedValue: value - damage };
+}
+
+export function skillContribution(actor, key) {
+  if (!actor.system.skills?.[key]) return null;
+
+  return {
+    actorId: actor.id,
+    actorName: actor.name,
+    key,
+    ...actorSkillCheck(actor, key)
+  };
+}
+
+function finiteNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
 }
 
 /**

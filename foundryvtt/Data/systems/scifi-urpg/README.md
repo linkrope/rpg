@@ -12,7 +12,7 @@ Rules reference: https://irisiflimsi.github.io/rpg-rules/scifi.xml
 - Supports every skill from `sci-fi/rptoken-viewer.html`.
 - Preserves the original skill columns and skill groups.
 - Stores unbounded damage, skill point pools, notes, token type, property type, and the equipped weapon. Token bar 1 is a fixed 20-point red damage scale.
-- Provides actor-owned `weapon` Items with editable attack skill, BEP, hands, weight, range modifier, clip, ammunition, muzzle velocity/type, and description.
+- Provides actor-owned `weapon` Items with editable attack skill, BEP, hands, weight, range modifier, clip, ammunition, velocity, and description. Velocity accepts a non-negative number in m/s, `Light` for the speed of light, or a blank value.
 - Supports level-up spending from the `Allgemein` and `Speziell` point pools. Skill increases use the original cost rule from the RPToken viewer: each target level costs `ceil(level / 10)`.
 - Supports free-form `Talente` entries with a heading, optional value, and Markdown description.
 - Stores character notes as Markdown.
@@ -47,6 +47,12 @@ For quick Foundry testing, place or symlink this folder as:
 ```
 
 Then start Foundry and create a world using the `SciFi@URPG` system.
+
+Every character skill roll subtracts the actor's current damage. Use `actorSkillCheck`
+in `module/rules/skills.mjs` to resolve skill values for checks. For combined
+efforts, pass each contribution's adjusted value to five-step addition. Ship
+crew checks apply personal damage to each crew member and structural damage to
+the ship's resulting check.
 
 ## Tests
 

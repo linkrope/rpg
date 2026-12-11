@@ -37,6 +37,12 @@ function attackFormula(outcome) {
     appendSignedPart(parts, outcome.rangePen, `range ${outcome.distance.toFixed(1)} ${outcome.distanceUnit ?? "m"}`);
   }
   if (outcome.aimPen > 0) parts.push(`- ${outcome.aimPen} (aim)`);
+  if (outcome.evade > 0) {
+    const evade = outcome.evadePenalty >= 0.1
+      ? `(${fmtArmor(outcome.evade + outcome.evadePenalty)} - ${fmtArmor(outcome.evadePenalty)})`
+      : fmtArmor(outcome.evade);
+    parts.push(`- ${evade} (evade)`);
+  }
 
   parts.push(n5Formula(outcome.roll));
 

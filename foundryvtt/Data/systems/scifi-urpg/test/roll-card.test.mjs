@@ -22,6 +22,7 @@ test("roll card: fractional head armour shows its deduction and zero damage", ()
       attacker,
       target,
       skillKey: "Geschosswaffen",
+      distance: 5,
       bonus: 0.1,
       aimZones: ["head"]
     });
@@ -57,7 +58,7 @@ test("damage rounds only after BEP and fractional armour are applied", () => {
 
   try {
     Math.random = () => 0;
-    const outcome = resolveAttack({ attacker, target, skillKey: "Geschosswaffen" });
+    const outcome = resolveAttack({ attacker, target, skillKey: "Geschosswaffen", distance: 5 });
 
     assert.equal(outcome.result, 27);
     assert.equal(outcome.damage, 5);
