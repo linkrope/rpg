@@ -1,11 +1,13 @@
 import { ARMOR_MATERIALS, ARMOR_ZONE_DEFS, BASE_HIT_ZONE_PCT, SKILL_COLUMN_BY_KEY, buildArmorMaterials, buildArmorZones, fmtArmor, buildSkillColumns, skillChangeCost, stepCostForLevel } from "../constants.mjs";
 import { SciFiDimensionsApp } from "../apps/dimensions-app.mjs";
-import { rollN5, rollP5 } from "../rules/dice.mjs";
+import { n5Formula, rollN5, rollP5 } from "../rules/dice.mjs";
 import { actorNameElement, postRollCard } from "../chat.mjs";
-import { combineSkillValues, skillRollFormula } from "../rules/skills.mjs";
+import { combineValues } from "../rules/five-addition.mjs";
+import { skillContribution, skillRollFormula } from "../rules/skills.mjs";
+import { UNCONSCIOUS_STATUS_ID } from "../rules/shock.mjs";
 import { DEFAULT_AIM_ZONES, aimPenalty, aimTotalPct, formatAttackResult, isMeleeAttack, isUnarmedWeapon, resolveAttack, UNARMED_WEAPON, weaponForActor } from "../rules/combat.mjs";
 import { buildAttackCard } from "../rules/roll-card.mjs";
-import { distanceToTarget } from "../rules/distance.mjs";
+import { distanceForSceneRange, distanceToTarget, sceneRangeUnit } from "../rules/distance.mjs";
 import { formatDimensionMetersPerSecond, moveMetersPerSecondForDimension } from "../rules/dimensions.mjs";
 
 function displayNumber(value) {
@@ -272,7 +274,14 @@ export class SciFiCharacterSheet extends ActorSheet {
     const updateData = foundry.utils.deepClone(formData);
     this._normalizeEmptyNumberFields(updateData);
     this._mergeTalentUpdateData(updateData);
-    return this.actor.update(updateData);
+    const clearedDamage = this.actor.system.health?.damage > 0
+      && Number(updateData["system.health.damage"]) === 0;
+    const updatedActor = await this.actor.update(updateData);
+    if (clearedDamage && this.actor.system.health?.damage === 0
+      && this.actor.statuses?.has(UNCONSCIOUS_STATUS_ID)) {
+      await this.actor.toggleStatusEffect(UNCONSCIOUS_STATUS_ID, { active: false });
+    }
+    return updatedActor;
   }
 
   _normalizeEmptyNumberFields(updateData) {
@@ -370,7 +379,7 @@ export class SciFiCharacterSheet extends ActorSheet {
     const roll = rollN5();
     await this._postChatMessage({
       title: "n5",
-      formula: `${roll.plus} - ${roll.minus}`,
+      formula: n5Formula(roll, { leadingPlus: false }),
       result: roll.total
     });
   }
@@ -395,12 +404,12 @@ export class SciFiCharacterSheet extends ActorSheet {
   async rollSkill(key) {
     const participants = this._getCombinedRollParticipants();
     const selected = participants
-      .map((actor) => this._skillContributionForActor(actor, key))
+      .map((actor) => skillContribution(actor, key))
       .filter(Boolean);
 
     if (!selected.length) return;
 
-    const base = combineSkillValues(selected.map((skill) => skill.adjustedValue));
+    const base = combineValues(selected.map((skill) => skill.adjustedValue));
     const roll = rollN5();
     const total = base + roll.total;
 
@@ -440,7 +449,7 @@ export class SciFiCharacterSheet extends ActorSheet {
       return;
     }
 
-    const base = combineSkillValues(selected.map((skill) => skill.adjustedValue));
+    const base = combineValues(selected.map((skill) => skill.adjustedValue));
     const roll = rollN5();
     const total = base + roll.total;
 
@@ -499,11 +508,12 @@ export class SciFiCharacterSheet extends ActorSheet {
 
     const weapon = weaponForActor(this.actor);
     const skillKey = this.actor.system.skills?.[weapon.skill] ? weapon.skill : "Waffenlos";
-    const distance = distanceToTarget(this.actor, targetToken);
-    if (distance === null) {
+    const distanceInMetres = distanceToTarget(this.actor, targetToken);
+    if (distanceInMetres === null) {
       ui.notifications.warn("Place this actor on the scene before attacking.");
       return;
     }
+    const distance = distanceForSceneRange(distanceInMetres);
 
     if (isUnarmedWeapon(weapon) && !isMeleeAttack(weapon, distance)) {
       ui.notifications.warn(`${weapon.name} is a melee weapon. Move within 1 ${canvas.scene?.grid?.units || "grid unit"} before attacking.`);
@@ -516,8 +526,11 @@ export class SciFiCharacterSheet extends ActorSheet {
       skillKey,
       bonus: numberOrZero(bonus),
       distance,
+      distanceInMetres,
+      targetCombatant: targetToken.document?.combatant,
       aimZones
     });
+    outcome.distanceUnit = sceneRangeUnit();
 
     await game.scifiUrpg.updateActor(target, outcome.updateData, {
       token: targetToken,
@@ -559,25 +572,8 @@ export class SciFiCharacterSheet extends ActorSheet {
 
   _selectedSkillsForActor(actor) {
     return Array.from(this._selectedSkillKeys)
-      .map((key) => this._skillContributionForActor(actor, key))
+      .map((key) => skillContribution(actor, key))
       .filter(Boolean);
-  }
-
-  _skillContributionForActor(actor, key) {
-    const skill = actor.system.skills?.[key];
-    if (!skill) return null;
-
-    const value = numberOrZero(skill.value);
-    const damage = Math.max(0, numberOrZero(actor.system.health?.damage));
-
-    return {
-      actorId: actor.id,
-      actorName: actor.name,
-      key,
-      value,
-      damage,
-      adjustedValue: value - damage
-    };
   }
 
   _rollSources(selected) {
@@ -618,7 +614,7 @@ export class SciFiCharacterSheet extends ActorSheet {
 
     const details = base === null
       ? `<div class="roll-formula">${foundry.utils.escapeHTML(formula)}</div>`
-      : `<div class="roll-formula">${Number(base)} + ${Number(plus)} - ${Number(minus)}</div>`;
+      : `<div class="roll-formula">${Number(base)} ${n5Formula({ plus, minus })}</div>`;
 
     const content = `
       <div class="scifi-urpg-chat-card" data-scifi-urpg-roll-result="${Number(result)}" data-scifi-urpg-actor-id="${foundry.utils.escapeHTML(this.actor.id)}">
@@ -643,7 +639,7 @@ export class SciFiCharacterSheet extends ActorSheet {
     const speed = formatDimensionMetersPerSecond(moveMetersPerSecondForDimension(result));
     const details = base === null
       ? `<div class="roll-formula">${foundry.utils.escapeHTML(formula)}</div>`
-      : `<div class="roll-formula">${Number(base)} + ${Number(plus)} - ${Number(minus)}</div>`;
+      : `<div class="roll-formula">${Number(base)} ${n5Formula({ plus, minus })}</div>`;
 
     return `
       <div class="scifi-urpg-chat-card move-card" data-scifi-urpg-roll-result="${Number(result)}" data-scifi-urpg-actor-id="${foundry.utils.escapeHTML(this.actor.id)}">

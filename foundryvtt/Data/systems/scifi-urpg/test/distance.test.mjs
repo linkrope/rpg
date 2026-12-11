@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatAttackResult, isMeleeAttack, primarilyRangedBonus, rangePenalty, resolveAttack, weaponForActor } from "../module/rules/combat.mjs";
+import { formatAttackResult, isMeleeAttack, rangePenalty, resolveAttack, weaponForActor } from "../module/rules/combat.mjs";
 import { tokenDistance } from "../module/rules/distance.mjs";
 import { buildAttackCard } from "../module/rules/roll-card.mjs";
+import { shipRangePenalty } from "../module/rules/ship-combat.mjs";
 
 test("range penalty uses the five-metre curve and clamps positive modifiers", () => {
   const weapon = { rangeModifier: 0 };
@@ -28,8 +29,7 @@ test("a missing equipped weapon item falls back to unarmed", () => {
     bep: 2,
     rangeModifier: 0,
     clip: null,
-    ammo: null,
-    nozzle: null
+    ammo: null
   });
 });
 
@@ -56,27 +56,57 @@ test("distance includes elevation without rounding and attacks apply the full mo
   }
 });
 
-test("weapons without a clip use melee at displayed 1.0 m", () => {
+test("kilometre scene grids convert token distances to metres for ship range badges", () => {
+  const scene = { grid: { size: 100, distance: 1, units: "km" } };
+  const source = { center: { x: 0, y: 0 }, document: { elevation: 0 } };
+  const target = { center: { x: 200, y: 0 }, document: { elevation: 0 } };
+  const distance = tokenDistance(source, target, scene);
+
+  assert.equal(distance, 2_000);
+  assert.equal(shipRangePenalty({}, distance), 0);
+
+  target.center.x = 0;
+  target.document.elevation = 3;
+  assert.equal(tokenDistance(source, target, scene), 3_000);
+});
+
+test("evade uses damage-adjusted Waffenlos combined with zero within displayed melee range", () => {
   const originalRandom = Math.random;
   try {
     Math.random = () => 0;
     for (const weapon of [
       { type: "weapon", name: "Short Weapon", system: { skill: "Kurzwaffen", bep: 5, clip: null, rangeModifier: 0 } },
-      { type: "weapon", name: "Long Weapon", system: { skill: "Langwaffen", bep: 7, clip: null, rangeModifier: 0 } }
+      { type: "weapon", name: "Long Weapon", system: { skill: "Langwaffen", bep: 7, clip: null, rangeModifier: 0 } },
+      { type: "weapon", name: "Missile Weapon", system: { skill: "Geschosswaffen", bep: 5, clip: 1, rangeModifier: 0 } }
     ]) {
       const attacker = { system: { weapon: { selected: "weapon" }, skills: { [weapon.system.skill]: { value: 13 } }, health: {} }, items: new Map([["weapon", weapon]]) };
-      const target = { system: { health: {}, armor: {} } };
-      const melee = resolveAttack({ attacker, target, skillKey: weapon.system.skill, distance: 1.04 });
-      const thrown = resolveAttack({ attacker, target, skillKey: weapon.system.skill, distance: 1.06 });
-      assert.equal(isMeleeAttack(weapon.system, 1), true);
-      assert.equal(isMeleeAttack(weapon.system, 1.04), true);
+      const target = { system: { skills: { Waffenlos: { value: 16 } }, health: { damage: 3 }, armor: {} } };
+      const close = resolveAttack({ attacker, target, skillKey: weapon.system.skill, distance: 1.04 });
+      const farther = resolveAttack({ attacker, target, skillKey: weapon.system.skill, distance: 1.06 });
+      assert.equal(isMeleeAttack(weapon.system, 1), weapon.system.clip == null);
+      assert.equal(isMeleeAttack(weapon.system, 1.04), weapon.system.clip == null);
       assert.equal(isMeleeAttack(weapon.system, 1.06), false);
-      assert.equal(melee.distPen, 0);
-      assert.equal(melee.result, 13);
-      assert.equal(melee.damage, 3 + weapon.system.bep);
-      assert.equal(thrown.distPen, 0);
-      assert.equal(thrown.result, 13);
-      assert.equal(thrown.damage, 3 + weapon.system.bep);
+      assert.equal(close.distPen, 0);
+      assert.equal(close.result, -1);
+      assert.equal(close.hit, false);
+      assert.deepEqual(close.updateData, {});
+      assert.match(buildAttackCard(close).attackFormula, /- 14 \(evade\)/);
+      assert.equal(farther.distPen, 0);
+      assert.equal(farther.result, 13);
+      assert.equal(farther.damage, 3 + weapon.system.bep);
+      assert.doesNotMatch(buildAttackCard(farther).attackFormula, /evade/);
+
+      for (const damage of [16, 17]) {
+        target.system.health.damage = damage;
+        const outcome = resolveAttack({ attacker, target, skillKey: weapon.system.skill, distance: 1 });
+        assert.equal(outcome.result, 8);
+        assert.match(buildAttackCard(outcome).attackFormula, /- 5 \(evade\)/);
+      }
+
+      target.system.health.damage = 36;
+      const noEvade = resolveAttack({ attacker, target, skillKey: weapon.system.skill, distance: 1 });
+      assert.equal(noEvade.result, 13);
+      assert.doesNotMatch(buildAttackCard(noEvade).attackFormula, /evade/);
     }
     assert.equal(isMeleeAttack({ skill: "Geschosswaffen", clip: null }, 1), true);
     assert.equal(isMeleeAttack({ skill: "Kurzwaffen", clip: 1 }, 1), false);
@@ -86,20 +116,61 @@ test("weapons without a clip use melee at displayed 1.0 m", () => {
   }
 });
 
-test("primarily ranged weapons add ten to the attack", () => {
-  assert.equal(primarilyRangedBonus({ nozzle: "10m/s" }), 0);
-  assert.equal(primarilyRangedBonus({ nozzle: "11m/s" }), 10);
-  assert.equal(primarilyRangedBonus({ nozzle: "Light" }), 10);
+test("missile evade uses travel time and current damage-adjusted Initiative", () => {
+  const weapon = { type: "weapon", name: "Test", system: { clip: 1, skill: "Test", bep: 1 } };
+  const attacker = { system: { weapon: { selected: "w" } }, items: new Map([["w", weapon]]) };
+  const target = { system: { skills: { Waffenlos: { value: 50 } }, health: { damage: 10 } } };
+  const targetCombatant = { initiative: 0.5, flags: { "scifi-urpg": { initiativeDamage: 0 } } };
+  const attack = (muzzleVelocity, distanceInMetres = 100) => {
+    weapon.system.muzzleVelocity = muzzleVelocity;
+    return resolveAttack({ attacker, target, distance: distanceInMetres / 1000, distanceInMetres, targetCombatant });
+  };
 
+  const arrow = attack("100");
+  assert.equal(arrow.evade, 39);
+  assert.match(buildAttackCard(arrow).attackFormula, /- \(40 - 1\) \(evade\)/);
+  assert.match(buildAttackCard(attack("600")).attackFormula, /- \(40 - 6\) \(evade\)/);
+
+  targetCombatant.initiative = 2.5;
+  assert.equal(attack("100").evadePenalty, 5);
+  assert.equal(attack("600").evadePenalty, 30);
+  assert.doesNotMatch(buildAttackCard(attack("1")).attackFormula, /\(40 - /);
+
+  for (const velocity of ["", "0", "Light"]) {
+    const outcome = attack(velocity);
+    assert.equal(outcome.evade, 0);
+    assert.doesNotMatch(buildAttackCard(outcome).attackFormula, /evade/);
+  }
+  assert.equal(attack("Light", 1).evade, 40);
+});
+
+test("legacy muzzle data does not classify a weapon or modify its attack", () => {
   const weapon = { type: "weapon", name: "Test", system: { clip: 1, nozzle: "Light", rangeModifier: 0, skill: "Test", bep: 1 } };
   const attacker = { system: { weapon: { selected: "w" }, skills: { Test: { value: 20 } }, health: {} }, items: new Map([["w", weapon]]) };
   const originalRandom = Math.random;
   try {
     Math.random = () => 0;
     const outcome = resolveAttack({ attacker, target: { system: { health: {}, armor: {} } }, skillKey: "Test", distance: 5 });
-    assert.equal(outcome.primarilyRangedBonus, 10);
-    assert.equal(outcome.result, 30);
-    assert.match(buildAttackCard(outcome).attackFormula, /\+ 10 \(ranged\)/);
+    assert.equal(outcome.result, 20);
+    assert.doesNotMatch(buildAttackCard(outcome).attackFormula, /ranged/);
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test("attack cards show fixed modifiers before changing terms", () => {
+  const weapon = { type: "weapon", name: "Test", system: { clip: 1, rangeModifier: 2, skill: "Test", bep: 1 } };
+  const attacker = { system: { weapon: { selected: "w" }, skills: { Test: { value: 20 } }, health: { damage: 4 } }, items: new Map([["w", weapon]]) };
+  const originalRandom = Math.random;
+  try {
+    Math.random = () => 0;
+    const outcome = resolveAttack({ attacker, target: { system: { health: {}, armor: {} } }, skillKey: "Test", bonus: 3, distance: 10 });
+
+    assert.equal(outcome.distPen, -4);
+    assert.equal(
+      buildAttackCard(outcome).attackFormula,
+      "20 (skill) + 3 (modifier) + 2 (range modifier) - 4 (damage) - 6.0 (range 10.0 m) + (0 - 0) (n5)"
+    );
   } finally {
     Math.random = originalRandom;
   }
@@ -171,6 +242,22 @@ test("target badges redraw on movement, elevation, selection, and weapon changes
   target.center.x = 206;
   hooks.get("refreshToken")(target); flush();
   assert.equal(label(), "1.1 m · −∞");
+  actor.type = "ship";
+  target.actor.type = "ship";
+  source.center.x = 0;
+  target.center.x = 1_000_000;
+  hooks.get("updateActor")(actor); flush();
+  assert.equal(label(), "10.00 km · -6.0");
+  actor.type = "character";
+  target.actor.type = "character";
+  actor.system.weapon.selected = "w";
+  weapon.system.skill = "Test";
+  weapon.system.clip = 1;
+  weapon.system.rangeModifier = 0;
+  scene.grid.units = "km";
+  target.center.x = 1_000;
+  hooks.get("updateActor")(actor); flush();
+  assert.equal(label(), "10.0 km · -6.0");
   game.user.targets.clear();
   hooks.get("targetToken")(); flush();
   assert.equal(label(), undefined);

@@ -1,6 +1,6 @@
-import { rollN5 } from "../rules/dice.mjs";
+import { n5Formula, rollN5 } from "../rules/dice.mjs";
 import { formatDimensionSeconds, initiativeSecondsForDimension } from "../rules/dimensions.mjs";
-import { skillRollTotal } from "../rules/skills.mjs";
+import { actorSkillCheck } from "../rules/skills.mjs";
 import { actorNameElement, postRollCard } from "../chat.mjs";
 
 export class SciFiCombat extends Combat {
@@ -22,7 +22,11 @@ export class SciFiCombat extends Combat {
       if (!combatant?.isOwner) continue;
 
       const initiative = rollSciFiInitiative(combatant);
-      updates.push({ _id: id, initiative: initiative.seconds });
+      updates.push({
+        _id: id,
+        initiative: initiative.seconds,
+        "flags.scifi-urpg.initiativeDamage": initiative.damage
+      });
 
       const messageData = foundry.utils.mergeObject({
         speaker: foundry.documents.ChatMessage.implementation.getSpeaker({
@@ -78,10 +82,9 @@ function initiativeRecipients(actor) {
 }
 
 function rollSciFiInitiative(combatant) {
-  const skill = Number(combatant.actor?.system?.skills?.Initiative?.value ?? 0);
-  const damage = Math.max(0, Number(combatant.actor?.system?.health?.damage ?? 0));
+  const { value: skill, damage, adjustedValue } = actorSkillCheck(combatant.actor, "Initiative");
   const roll = rollN5();
-  const result = skillRollTotal(skill, damage, roll.total);
+  const result = adjustedValue + roll.total;
   const seconds = initiativeSecondsForDimension(result);
 
   return {
@@ -137,8 +140,7 @@ function initiativeFormula(initiative) {
 
   if (initiative.damage > 0) parts.push(`- ${initiative.damage} (damage)`);
 
-  parts.push(`+ ${initiative.roll.plus}`);
-  parts.push(`- ${initiative.roll.minus}`);
+  parts.push(n5Formula(initiative.roll));
 
   return parts.join(" ");
 }

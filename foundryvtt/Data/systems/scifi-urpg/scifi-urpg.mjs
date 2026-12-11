@@ -3,15 +3,20 @@ import { SciFiActor } from "./module/documents/actor.mjs";
 import { SciFiCombat } from "./module/documents/combat.mjs";
 import { SciFiItem } from "./module/documents/item.mjs";
 import { CharacterDataModel, GenericItemDataModel, WeaponDataModel } from "./module/data/character-data.mjs";
+import { ShipDataModel, ShipWeaponDataModel } from "./module/data/ship-data.mjs";
 import { SciFiDimensionsApp } from "./module/apps/dimensions-app.mjs";
 import { actorNameElement, postRollCard } from "./module/chat.mjs";
 import { SciFiCharacterSheet } from "./module/sheets/character-sheet.mjs";
 import { SciFiWeaponSheet } from "./module/sheets/weapon-sheet.mjs";
-import { rollN5, rollP5 } from "./module/rules/dice.mjs";
-import { combineSkillValues, skillRollFormula } from "./module/rules/skills.mjs";
+import { rollShipCrewSkill, SciFiShipSheet, shipAttack } from "./module/sheets/ship-sheet.mjs";
+import { SciFiShipWeaponSheet } from "./module/sheets/ship-weapon-sheet.mjs";
+import { n5Formula, rollN5, rollP5 } from "./module/rules/dice.mjs";
+import { combineValues } from "./module/rules/five-addition.mjs";
+import { skillContribution, skillRollFormula } from "./module/rules/skills.mjs";
 import { DEFAULT_AIM_ZONES, formatAttackResult, isMeleeAttack, isUnarmedWeapon, resolveAttack, weaponForActor } from "./module/rules/combat.mjs";
 import { buildAttackCard } from "./module/rules/roll-card.mjs";
-import { distanceToTarget } from "./module/rules/distance.mjs";
+import { distanceForSceneRange, distanceToTarget, sceneRangeUnit } from "./module/rules/distance.mjs";
+import { bepToKBep, kBepToBep, migrateShipSystemUnits, migrateShipWeaponSystemUnits } from "./module/rules/ship-units.mjs";
 import "./module/canvas/target-distance.mjs";
 import { applyShockOutcome, resolveShock, shockFormula, shouldRollShock } from "./module/rules/shock.mjs";
 import { formatDimensionMetersPerSecond, moveMetersPerSecondForDimension } from "./module/rules/dimensions.mjs";
@@ -30,12 +35,14 @@ Hooks.once("init", () => {
   CONFIG.Item.documentClass = SciFiItem;
 
   CONFIG.Actor.dataModels = {
-    character: CharacterDataModel
+    character: CharacterDataModel,
+    ship: ShipDataModel
   };
 
   CONFIG.Item.dataModels = {
     item: GenericItemDataModel,
-    weapon: WeaponDataModel
+    weapon: WeaponDataModel,
+    shipWeapon: ShipWeaponDataModel
   };
 
   Actors.unregisterSheet("core", ActorSheet);
@@ -44,11 +51,21 @@ Hooks.once("init", () => {
     makeDefault: true,
     label: "SCI_FI.Sheets.Character"
   });
+  Actors.registerSheet("scifi-urpg", SciFiShipSheet, {
+    types: ["ship"],
+    makeDefault: true,
+    label: "SCI_FI.Sheets.Ship"
+  });
   Items.unregisterSheet("core", ItemSheet, { types: ["weapon"] });
   Items.registerSheet("scifi-urpg", SciFiWeaponSheet, {
     types: ["weapon"],
     makeDefault: true,
     label: "SCI_FI.Sheets.Weapon"
+  });
+  Items.registerSheet("scifi-urpg", SciFiShipWeaponSheet, {
+    types: ["shipWeapon"],
+    makeDefault: true,
+    label: "SCI_FI.Sheets.ShipWeapon"
   });
 });
 
@@ -56,7 +73,35 @@ Hooks.once("init", () => {
 // system that value mirrors damage, so redirect the HUD edit to the persisted,
 // uncapped damage field before Foundry applies its normal 0–20 bar clamp.
 Hooks.on("modifyTokenAttribute", (data, updates, actor) => {
-  if (actor?.type !== "character" || data.attribute !== "health" || !data.isBar) return;
+  if (!data.isBar) return;
+
+  // Ship shields are persisted in BEP, but their HUD input is displayed in
+  // kBEP so players work with the same unit as the ship sheet.
+  if (actor?.type === "ship" && data.attribute === "shields") {
+    const currentShields = Math.max(0, Number(actor.system.shields?.value) || 0);
+    const requested = Number(data.value);
+    if (!Number.isFinite(requested)) return;
+
+    const shields = data.isDelta
+      ? currentShields + kBepToBep(requested)
+      : kBepToBep(requested);
+    delete updates["system.shields.value"];
+    updates["system.shields.value"] = Math.max(0, shields);
+    return;
+  }
+
+  if (actor?.type === "ship" && data.attribute === "damageBar") {
+    const currentDamage = Math.max(0, Number(actor.system.damage) || 0);
+    const requested = Number(data.value);
+    if (!Number.isFinite(requested)) return;
+
+    const damage = data.isDelta ? currentDamage + requested : requested;
+    delete updates["system.damageBar.value"];
+    updates["system.damage"] = Math.max(0, damage);
+    return;
+  }
+
+  if (actor?.type !== "character" || data.attribute !== "health") return;
 
   const currentDamage = Math.max(0, Number(actor.system.health?.damage) || 0);
   const requested = Number(data.value);
@@ -67,10 +112,20 @@ Hooks.on("modifyTokenAttribute", (data, updates, actor) => {
   updates["system.health.damage"] = Math.max(0, Math.round(damage));
 });
 
+Hooks.on("renderTokenHUD", (application, html) => {
+  if (application.actor?.type !== "ship") return;
+  const shieldBar = application.document?.getBarAttribute("bar2");
+  if (shieldBar?.attribute !== "shields") return;
+
+  const input = html.querySelector("input[name='bar2']");
+  if (input) input.value = String(bepToKBep(shieldBar.value));
+});
+
 Hooks.once("ready", () => {
   game.scifiUrpg = game.scifiUrpg ?? {};
   game.scifiUrpg.dimensions = SciFiDimensionsApp;
   game.scifiUrpg.updateActor = updateActor;
+  game.scifiUrpg.updateShip = updateShip;
   game.scifiUrpg.rollShock = rollShock;
   game.scifiUrpg.macros = {
     attack,
@@ -79,10 +134,15 @@ Hooks.once("ready", () => {
     rollN5: rollN5Macro,
     rollP5: rollP5Macro,
     rollShock,
-    rollSkill
+    rollShipCrewSkill: rollShipCrewSkillMacro,
+    rollSkill,
+    shipAttack: shipAttackMacro,
   };
 
-  if (game.user?.isGM) void clearSecondaryTokenBars();
+  if (game.user?.isGM) {
+    void clearSecondaryTokenBars();
+    void migrateWorldShipUnits();
+  }
 });
 
 Hooks.once("ready", () => {
@@ -100,6 +160,7 @@ Hooks.on("createChatMessage", (message) => {
   }
 
   void applyChatTargetUpdate(message);
+  void applyChatShipUpdate(message);
 });
 
 Hooks.on("renderChatMessageHTML", (message, html) => {
@@ -204,6 +265,10 @@ function buildRollMacroData(actor, data) {
       name: "Repair Armor",
       command: `await game.scifiUrpg.macros.repairArmor({ actorId: ${actorId} });`
     },
+    shipAttack: {
+      name: "Ship Attack",
+      command: `await game.scifiUrpg.macros.shipAttack({ actorId: ${actorId}, bonus: ${numberOrZero(data.bonus)} });`
+    },
     shock: {
       name: "Shock",
       command: `await game.scifiUrpg.macros.rollShock({ actorId: ${actorId} });`
@@ -214,6 +279,12 @@ function buildRollMacroData(actor, data) {
     const skillKey = JSON.stringify(data.skillKey);
     const skillName = displaySkillName(data.skillKey);
     return macroData(actor, skillName, `await game.scifiUrpg.macros.rollSkill({ actorId: ${actorId}, skillKey: ${skillKey} });`);
+  }
+
+  if (data.action === "shipCrewSkill" && ["gunner", "pilot"].includes(data.crewRole)) {
+    const role = JSON.stringify(data.crewRole);
+    const name = data.crewRole === "gunner" ? "Eingebettete" : "Raumfahrzeuge";
+    return macroData(actor, name, `await game.scifiUrpg.macros.rollShipCrewSkill({ actorId: ${actorId}, role: ${role} });`);
   }
 
   if (!action) return null;
@@ -248,7 +319,7 @@ async function rollN5Macro({ actorId } = {}) {
   const roll = rollN5();
   await postRollMessage(actor, {
     title: "n5",
-    formula: `${roll.plus} - ${roll.minus}`,
+    formula: n5Formula(roll, { leadingPlus: false }),
     result: roll.total
   });
 }
@@ -273,7 +344,7 @@ async function rollSkill({ actorId, skillKey } = {}) {
     return;
   }
 
-  const base = combineSkillValues(selected.map((skill) => skill.adjustedValue));
+  const base = combineValues(selected.map((skill) => skill.adjustedValue));
   const roll = rollN5();
   const total = base + roll.total;
 
@@ -283,6 +354,31 @@ async function rollSkill({ actorId, skillKey } = {}) {
     formula: skillRollFormula(selected, roll),
     result: total
   });
+}
+
+function shipForMacro(actorId) {
+  const actor = game.actors?.get(actorId);
+  if (actor?.type === "ship") return actor;
+
+  ui.notifications.warn("SciFi ship not found.");
+  return null;
+}
+
+async function rollShipCrewSkillMacro({ actorId, role } = {}) {
+  const actor = shipForMacro(actorId);
+  if (actor) await rollShipCrewSkill(actor, role);
+}
+
+async function shipAttackMacro({ actorId, bonus = 0, damageFactor, energyFactor } = {}) {
+  const actor = shipForMacro(actorId);
+  if (!actor) return;
+
+  // Existing hotbar macros carry the former transient factors. New macros
+  // omit them and always use the ship's persisted time and energy sliders.
+  const firingProfile = damageFactor === undefined && energyFactor === undefined
+    ? null
+    : { damageFactor, energyFactor };
+  await shipAttack(actor, { bonus: numberOrZero(bonus), firingProfile });
 }
 
 async function attack({ actorId, bonus = 0, aimZones = DEFAULT_AIM_ZONES } = {}) {
@@ -303,11 +399,12 @@ async function attack({ actorId, bonus = 0, aimZones = DEFAULT_AIM_ZONES } = {})
 
   const weapon = weaponForActor(actor);
   const skillKey = actor.system.skills?.[weapon.skill] ? weapon.skill : "Waffenlos";
-  const distance = distanceToTarget(actor, targetToken);
-  if (distance === null) {
+  const distanceInMetres = distanceToTarget(actor, targetToken);
+  if (distanceInMetres === null) {
     ui.notifications.warn("Place this actor on the scene before attacking.");
     return;
   }
+  const distance = distanceForSceneRange(distanceInMetres);
 
   const meleeReach = isUnarmedWeapon(weapon) ? 1 : Math.max(1, Number(canvas.scene?.grid?.distance ?? 1) || 1);
   if (isUnarmedWeapon(weapon) && !isMeleeAttack(weapon, distance)) {
@@ -321,8 +418,11 @@ async function attack({ actorId, bonus = 0, aimZones = DEFAULT_AIM_ZONES } = {})
     skillKey,
     bonus,
     distance,
+    distanceInMetres,
+    targetCombatant: targetToken.document?.combatant,
     aimZones
   });
+  outcome.distanceUnit = sceneRangeUnit();
 
   await updateActor(target, outcome.updateData, {
     token: targetToken,
@@ -394,6 +494,39 @@ async function updateActor(actor, updateData, { token = null, shockDamageTotal =
   return request;
 }
 
+/** Apply a ship-combat result, relaying a player-owned attack to the GM when necessary. */
+async function updateShip(actor, updateData, { token = null, beforeApply = null } = {}) {
+  if (!actor || actor.type !== "ship" || !Object.keys(updateData ?? {}).length) {
+    await beforeApply?.(null);
+    return null;
+  }
+
+  if (canUpdateActor(actor)) {
+    await beforeApply?.(null);
+    await actor.update(sanitizeShipUpdateData(updateData));
+    return null;
+  }
+
+  const activeGMs = activeGMUsers();
+  if (!activeGMs.length) {
+    ui.notifications.warn("Cannot apply ship damage: no active GM is available.");
+    await beforeApply?.(null);
+    return null;
+  }
+
+  const request = {
+    requestId: foundry.utils.randomID(),
+    actorId: actor.id,
+    actorUuid: actor.uuid,
+    tokenUuid: token?.document?.uuid ?? token?.uuid ?? null,
+    updateData: sanitizeShipUpdateData(updateData),
+    requesterId: game.user.id
+  };
+  await beforeApply?.(request);
+  game.socket.emit("system.scifi-urpg", { type: "updateShip", ...request });
+  return request;
+}
+
 function canUpdateActor(actor) {
   if (typeof actor.canUserModify === "function") {
     return actor.canUserModify(game.user, "update");
@@ -409,6 +542,8 @@ async function handleSystemSocket(message) {
     await applyTargetUpdateRequest(message, "socket");
     return;
   }
+
+  if (message?.type === "updateShip") await applyShipUpdateRequest(message, "socket");
 }
 
 async function applyChatTargetUpdate(message) {
@@ -418,6 +553,12 @@ async function applyChatTargetUpdate(message) {
   if (!request) return;
 
   await applyTargetUpdateRequest(request, "chat");
+}
+
+async function applyChatShipUpdate(message) {
+  if (!game.user?.isGM) return;
+  const request = message.getFlag("scifi-urpg", "shipUpdate");
+  if (request) await applyShipUpdateRequest(request, "chat");
 }
 
 async function applyTargetUpdateRequest(request, source) {
@@ -451,6 +592,26 @@ async function applyTargetUpdateRequest(request, source) {
   } catch (error) {
     console.error(`SciFi@URPG | Could not apply ${source} actor update.`, error, request);
     ui.notifications.error(`Could not apply damage to ${target.actor.name}. See console for details.`);
+  }
+}
+
+async function applyShipUpdateRequest(request, source) {
+  if (request.requestId && handledUpdateRequests.has(request.requestId)) return;
+  if (request.requestId) rememberHandledUpdateRequest(request.requestId);
+
+  const target = await resolveShipUpdateTarget(request);
+  if (!target) {
+    console.warn(`SciFi@URPG | Could not resolve ship for ${source} update.`, request);
+    return;
+  }
+
+  const updateData = sanitizeShipUpdateData(request.updateData);
+  if (!Object.keys(updateData).length) return;
+  try {
+    await target.update(updateData);
+  } catch (error) {
+    console.error(`SciFi@URPG | Could not apply ${source} ship update.`, error, request);
+    ui.notifications.error(`Could not apply ship damage to ${target.name}. See console for details.`);
   }
 }
 
@@ -502,10 +663,68 @@ async function resolveSocketUpdateTarget(message) {
   return null;
 }
 
+async function resolveShipUpdateTarget(message) {
+  const tokenDocument = message.tokenUuid ? await fromUuid(message.tokenUuid) : null;
+  if (tokenDocument?.actor?.type === "ship") return tokenDocument.actor;
+
+  const fromActorUuid = message.actorUuid ? await fromUuid(message.actorUuid) : null;
+  if (fromActorUuid?.type === "ship") return fromActorUuid;
+
+  const worldActor = game.actors?.get(message.actorId);
+  return worldActor?.type === "ship" ? worldActor : null;
+}
+
 function activeGMUsers() {
   return game.users
     ?.filter((user) => user.active && user.isGM)
     .sort((a, b) => a.id.localeCompare(b.id)) ?? [];
+}
+
+function sourceSystem(document) {
+  return document?._source?.system ?? document?.toObject?.()?.system ?? document?.system ?? {};
+}
+
+function shipUnitsVersion(document) {
+  return Number(document?._source?.flags?.["scifi-urpg"]?.shipUnitsVersion ?? 0);
+}
+
+function isPrimaryActiveGM() {
+  const [primary] = activeGMUsers();
+  return primary?.id === game.user?.id;
+}
+
+/** Persist the v4 fixed-hull-armour and structural-damage-bar model once. */
+async function migrateWorldShipUnits() {
+  if (!isPrimaryActiveGM()) return;
+
+  let ships = 0;
+  let weapons = 0;
+  for (const actor of game.actors ?? []) {
+    if (actor.type !== "ship") continue;
+
+    const shipUpdate = migrateShipSystemUnits(sourceSystem(actor), shipUnitsVersion(actor));
+    if (shipUpdate) {
+      if (actor.prototypeToken?.bar1?.attribute == null || actor.prototypeToken?.bar1?.attribute === "hull") {
+        shipUpdate["prototypeToken.bar1.attribute"] = "damageBar";
+      }
+      await actor.update(shipUpdate);
+      ships += 1;
+    }
+
+    for (const item of actor.items ?? []) {
+      if (item.type !== "shipWeapon") continue;
+      const weaponUpdate = migrateShipWeaponSystemUnits(sourceSystem(item), shipUnitsVersion(item));
+      if (!weaponUpdate) continue;
+      await item.update(weaponUpdate);
+      weapons += 1;
+    }
+  }
+
+  if (ships || weapons) {
+    const summary = `Migrated ${ships} ship${ships === 1 ? "" : "s"} and ${weapons} ship weapon${weapons === 1 ? "" : "s"} to derived ship output.`;
+    console.info(`SciFi@URPG | ${summary}`);
+    ui.notifications?.info(summary);
+  }
 }
 
 function sanitizeCombatUpdateData(updateData) {
@@ -522,6 +741,17 @@ function sanitizeCombatUpdateData(updateData) {
     if (Number.isFinite(number)) sanitized[key] = Math.max(0, number);
   }
 
+  return sanitized;
+}
+
+function sanitizeShipUpdateData(updateData) {
+  const allowed = [/^system\.damage$/, /^system\.shields\.value$/, /^system\.energy\.value$/];
+  const sanitized = {};
+  for (const [key, value] of Object.entries(flattenUpdateData(updateData))) {
+    if (!allowed.some((pattern) => pattern.test(key))) continue;
+    const number = Number(value);
+    if (Number.isFinite(number)) sanitized[key] = Math.max(0, number);
+  }
   return sanitized;
 }
 
@@ -561,23 +791,6 @@ function rollParticipants(actor) {
   return Array.from(actorsById.values());
 }
 
-function skillContribution(actor, skillKey) {
-  const skill = actor.system.skills?.[skillKey];
-  if (!skill) return null;
-
-  const value = numberOrZero(skill.value);
-  const damage = Math.max(0, numberOrZero(actor.system.health?.damage));
-
-  return {
-    actorId: actor.id,
-    actorName: actor.name,
-    key: skillKey,
-    value,
-    damage,
-    adjustedValue: value - damage
-  };
-}
-
 function rollSources(selected) {
   return uniqueStrings(selected.map((skill) => skill.actorName)).join(", ");
 }
@@ -602,7 +815,7 @@ async function postRollMessage(actor, { title, subtitle = "", formula = "", base
 
   const details = base === null
     ? `<div class="roll-formula">${foundry.utils.escapeHTML(formula)}</div>`
-    : `<div class="roll-formula">${Number(base)} + ${Number(plus)} - ${Number(minus)}</div>`;
+    : `<div class="roll-formula">${Number(base)} ${n5Formula({ plus, minus })}</div>`;
 
   const content = `
     <div class="scifi-urpg-chat-card" data-scifi-urpg-roll-result="${Number(result)}" data-scifi-urpg-actor-id="${foundry.utils.escapeHTML(actor.id)}">
@@ -627,7 +840,7 @@ function moveCard(actor, { title, subtitle, formula = "", base = null, plus = nu
   const speed = formatDimensionMetersPerSecond(moveMetersPerSecondForDimension(result));
   const details = base === null
     ? `<div class="roll-formula">${foundry.utils.escapeHTML(formula)}</div>`
-    : `<div class="roll-formula">${Number(base)} + ${Number(plus)} - ${Number(minus)}</div>`;
+    : `<div class="roll-formula">${Number(base)} ${n5Formula({ plus, minus })}</div>`;
 
   return `
     <div class="scifi-urpg-chat-card move-card" data-scifi-urpg-roll-result="${Number(result)}" data-scifi-urpg-actor-id="${foundry.utils.escapeHTML(actor.id)}">

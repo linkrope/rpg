@@ -136,7 +136,17 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
       rangeModifier: new fields.NumberField({ required: true, nullable: false, initial: 0 }),
       clip: new fields.NumberField({ required: false, nullable: true, integer: true, initial: null, min: 0 }),
       ammo: new fields.StringField({ required: false, nullable: false, blank: true, initial: "" }),
-      nozzle: new fields.StringField({ required: false, nullable: false, blank: true, initial: "" })
+      muzzleVelocity: new fields.StringField({
+        required: false,
+        nullable: false,
+        blank: true,
+        initial: "",
+        validate: (value) => {
+          if (value !== "" && !/^(?:[0-9]+(?:\.[0-9]+)?|Light)$/.test(value)) {
+            throw new Error("Enter a non-negative velocity in m/s, Light for the speed of light, or leave blank.");
+          }
+        }
+      })
     };
   }
 
@@ -146,6 +156,10 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
     if (source.rangeModifier === undefined) source.rangeModifier = 0;
     delete source.range;
     delete source.rate;
+    if (source.muzzleVelocity === undefined && source.nozzle != null) {
+      source.muzzleVelocity = String(source.nozzle).trim().replace(/\s*m\/s$/i, "");
+    }
+    delete source.nozzle;
     return super.migrateData(source);
   }
 }

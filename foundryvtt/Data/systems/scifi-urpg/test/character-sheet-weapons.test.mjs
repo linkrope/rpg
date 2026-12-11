@@ -48,3 +48,33 @@ test("aim state exposes a penalty only when aiming narrows the target", async ()
   assert.equal(aimed.hasAimPenalty, true);
   assert.equal(aimed.aimPen, 17);
 });
+
+test("clearing damage on the character sheet removes unconscious after saving", async () => {
+  const calls = [];
+  const actor = {
+    system: { health: { damage: 8 } },
+    statuses: new Set(["unconscious"]),
+    async update(change) {
+      calls.push(change);
+      this.system.health.damage = change["system.health.damage"];
+      return this;
+    },
+    async toggleStatusEffect(status, options) {
+      calls.push([status, options]);
+    }
+  };
+  const sheet = await createSheet(actor);
+  foundry.utils.deepClone = structuredClone;
+  foundry.utils.expandObject = () => ({});
+
+  await sheet._updateObject({}, { "system.health.damage": 2 });
+  await sheet._updateObject({}, { "system.health.damage": "" });
+  await sheet._updateObject({}, { "system.health.damage": "" });
+
+  assert.deepEqual(calls, [
+    { "system.health.damage": 2 },
+    { "system.health.damage": 0 },
+    ["unconscious", { active: false }],
+    { "system.health.damage": 0 }
+  ]);
+});

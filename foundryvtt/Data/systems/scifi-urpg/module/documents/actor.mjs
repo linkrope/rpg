@@ -1,3 +1,5 @@
+import { calculateShipSpecification, standardShipDesign } from "../rules/ship-design.mjs";
+
 export class SciFiActor extends Actor {
   async toggleStatusEffect(statusId, options = {}) {
     if (this.type === "character" && statusId === "unconscious") {
@@ -10,6 +12,30 @@ export class SciFiActor extends Actor {
 
   _preCreate(data, options, user) {
     super._preCreate(data, options, user);
+
+    if (this.type === "ship") {
+      const suppliedSystem = data.system ?? {};
+      const design = suppliedSystem.design ?? standardShipDesign(suppliedSystem.mark ?? this.system.mark);
+      const specification = calculateShipSpecification(design);
+      this.updateSource({
+        "system.design": design,
+        "system.mark": design.baseMark,
+        "flags.scifi-urpg.shipUnitsVersion": 5,
+        "system.shields.value": specification.shieldCapacityBep,
+        "system.energy.value": specification.batteryCapacityKws,
+      });
+      this.updateSource({
+        "prototypeToken.actorLink": true,
+        "prototypeToken.bar1.attribute": "damageBar",
+        "prototypeToken.bar2.attribute": "shields",
+        // Ship illustrations are drawn in landscape. Rotate their token so a
+        // right-facing sprite points south on the tactical map by default.
+        "prototypeToken.rotation": 90,
+        "prototypeToken.displayName": CONST.TOKEN_DISPLAY_MODES.OWNER_HOVER,
+        "prototypeToken.displayBars": CONST.TOKEN_DISPLAY_MODES.OWNER_HOVER
+      });
+      return;
+    }
 
     if (this.type !== "character") return;
 

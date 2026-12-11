@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-test("weapon migration replaces legacy range and rate with a neutral range modifier", async () => {
+test("weapon migration removes legacy range and rate and retains muzzle velocity in m/s", async () => {
   globalThis.foundry = {
     abstract: {
       TypeDataModel: class {
@@ -15,9 +15,16 @@ test("weapon migration replaces legacy range and rate with a neutral range modif
 
   assert.deepEqual(WeaponDataModel.migrateData(source), {
     rangeModifier: 0,
-    nozzle: "600m/s",
-    clip: 30
+    clip: 30,
+    muzzleVelocity: "600"
   });
+});
+
+test("weapon migration preserves Light and respects an explicitly blank muzzle velocity", async () => {
+  const { WeaponDataModel } = await import("../module/data/character-data.mjs");
+
+  assert.equal(WeaponDataModel.migrateData({ nozzle: "Light" }).muzzleVelocity, "Light");
+  assert.equal(WeaponDataModel.migrateData({ nozzle: "Light", muzzleVelocity: "" }).muzzleVelocity, "");
 });
 
 test("weapon migration preserves an already configured range modifier", async () => {

@@ -93,6 +93,17 @@ export const SCI_FI = {
   ARMOR_MATERIALS
 };
 
+/** A ship owns one selectable weapon entry by default, never one per gun. */
+export function starterShipWeaponSource() {
+  return {
+    type: "shipWeapon",
+    name: "Ship Weapon",
+    img: "icons/weapons/artillery/missile.webp",
+    flags: { "scifi-urpg": { shipUnitsVersion: 5 } },
+    system: {},
+  };
+}
+
 export function displaySkillName(key) {
   return DISPLAY_NAME_OVERRIDES[key] ?? key;
 }

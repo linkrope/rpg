@@ -1,22 +1,28 @@
-export function combineTwoSkills(firstValue, secondValue) {
-  const a = Math.max(firstValue, secondValue);
-  const b = Math.min(firstValue, secondValue);
+import { n5Formula } from "./dice.mjs";
+import { combineValues } from "./five-addition.mjs";
 
-  return Math.round(a + (5 * Math.log(1 + Math.exp((b - a) * Math.log(2) / 5))) / Math.log(2));
+/** Resolve a character's skill value before using it in a check. */
+export function actorSkillCheck(actor, ...keys) {
+  const values = keys.map((key) => finiteNumber(actor?.system?.skills?.[key]?.value));
+  const value = values.length === 1 ? values[0] : combineValues(values);
+  const damage = Math.max(0, finiteNumber(actor?.system?.health?.damage));
+  return { value, damage, adjustedValue: value - damage };
 }
 
-export function combineSkillValues(values) {
-  const sortedValues = values
-    .map((value) => Number(value) || 0)
-    .sort((a, b) => a - b);
+export function skillContribution(actor, key) {
+  if (!actor.system.skills?.[key]) return null;
 
-  if (!sortedValues.length) return 0;
-
-  return sortedValues.slice(1).reduce((combined, value) => combineTwoSkills(combined, value), sortedValues[0]);
+  return {
+    actorId: actor.id,
+    actorName: actor.name,
+    key,
+    ...actorSkillCheck(actor, key)
+  };
 }
 
-export function skillRollTotal(base, damage, n5) {
-  return (Number(base) || 0) - Math.max(0, Number(damage) || 0) + (Number(n5) || 0);
+function finiteNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
 }
 
 /**
@@ -26,8 +32,8 @@ export function skillRollTotal(base, damage, n5) {
  */
 export function skillRollFormula(contributions, roll) {
   if (contributions.length > 1) {
-    const combinedValue = combineSkillValues(contributions.map((contribution) => contribution.adjustedValue));
-    return `${combinedValue} + ${Number(roll.plus)} - ${Number(roll.minus)}`;
+    const combinedValue = combineValues(contributions.map((contribution) => contribution.adjustedValue));
+    return `${combinedValue} ${n5Formula(roll)}`;
   }
 
   const terms = contributions.map((contribution) => {
@@ -37,5 +43,5 @@ export function skillRollFormula(contributions, roll) {
   });
   const base = terms[0] ?? "0";
 
-  return `${base} + ${Number(roll.plus)} - ${Number(roll.minus)}`;
+  return `${base} ${n5Formula(roll)}`;
 }

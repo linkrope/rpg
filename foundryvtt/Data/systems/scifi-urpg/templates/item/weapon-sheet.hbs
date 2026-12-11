@@ -10,9 +10,9 @@
     <label><span>Hands</span><input name="system.hand" type="number" value="{{system.hand}}" min="1" step="1"></label>
     <label><span>Weight (kg)</span><input name="system.weight" type="text" value="{{system.weight}}"></label>
     <label><span>Range modifier</span><input name="system.rangeModifier" type="number" value="{{system.rangeModifier}}" step="1" placeholder="-5 to +20"></label>
-    <label><span>Muzzle velocity (m/s)</span><input name="system.nozzle" type="text" value="{{system.nozzle}}"></label>
     <label><span>Clip</span><input name="system.clip" type="number" value="{{system.clip}}" min="0" step="1" placeholder="—"></label>
     <label><span>Ammo (g)</span><input name="system.ammo" type="text" value="{{system.ammo}}"></label>
+    <label><span>Velocity (m/s)</span><input name="system.muzzleVelocity" type="text" value="{{system.muzzleVelocity}}" pattern="(?:[0-9]+(?:\.[0-9]+)?|Light)" placeholder="—" title="Enter a non-negative velocity in m/s, Light for the speed of light, or leave blank"></label>
   </div>
 
   <label class="weapon-description"><span>Description</span><textarea name="system.description">{{system.description}}</textarea></label>
